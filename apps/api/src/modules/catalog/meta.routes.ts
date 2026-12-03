@@ -10,7 +10,7 @@ import { AMENITIES, BOOKING_STATUS, DISTRICTS, SPORTS } from './catalog.js';
 export const metaRouter = Router();
 
 /** Danh mục & cấu hình client cần khi khởi động */
-metaRouter.get('/meta', (req, res) => {
+metaRouter.get('/meta', async (req, res) => {
   const meta: Meta = {
     sports: SPORTS,
     districts: DISTRICTS,
@@ -19,7 +19,7 @@ metaRouter.get('/meta', (req, res) => {
     today: todayVN(),
     now: nowVN(),
     settings: settingsRepository.get(),
-    site: resolveSite(req),
+    site: await resolveSite(req),
     root_domain: env.rootDomain,
     features: featuresRepository.flags(),
     site_urls: env.siteUrls,

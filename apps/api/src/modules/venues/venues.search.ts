@@ -35,11 +35,13 @@ function matchesText(row: VenueRow, filters: SearchQuery): boolean {
 }
 
 /** Số sân còn trống tại (date, hour); null nếu không lọc theo giờ; 0 nếu đóng cửa */
-function countFreeCourts(row: VenueRow, courts: Court[], filters: SearchQuery): number | null {
+async function countFreeCourts(row: VenueRow, courts: Court[], filters: SearchQuery): Promise<number | null> {
   const { date, hour } = filters;
   if (!date || hour === undefined) return null;
   if (hour < row.open_hour || hour >= row.close_hour) return 0;
-  return courts.filter((c) => !hasConflict(c.id, { date, start: hour, end: hour + 1 })).length;
+  let free = 0;
+  for (const c of courts) if (!(await hasConflict(c.id, { date, start: hour, end: hour + 1 }))) free++;
+  return free;
 }
 
 function distanceTo(row: VenueRow, filters: SearchQuery): number | null {
@@ -48,20 +50,20 @@ function distanceTo(row: VenueRow, filters: SearchQuery): number | null {
   return Math.round(distanceKm(filters.lat, filters.lng, row.lat, row.lng) * 10) / 10;
 }
 
-function buildCard(
+async function buildCard(
   row: VenueRow,
   courts: Court[],
   filters: SearchQuery,
   favorites: Set<number>,
-): VenueCard | null {
+): Promise<VenueCard | null> {
   if (!matchesText(row, filters)) return null;
   const minPrice = Math.min(...courts.map((c) => c.price));
   if (filters.max_price && minPrice > filters.max_price) return null;
-  const freeCourts = countFreeCourts(row, courts, filters);
+  const freeCourts = await countFreeCourts(row, courts, filters);
   if (freeCourts === 0) return null;
 
   const venue = toVenue(row);
-  const rating = venuesRepository.rating(venue.id);
+  const rating = await venuesRepository.rating(venue.id);
   return {
     id: venue.id,
     name: venue.name,
@@ -104,9 +106,9 @@ function sortCards(cards: VenueCard[], sort: SearchQuery['sort']): VenueCard[] {
   return cards.sort((a, b) => featuredFirst(a, b) || popularity(b) - popularity(a));
 }
 
-function groupCourtsByVenue(sport: string | undefined): Map<number, Court[]> {
+async function groupCourtsByVenue(sport: string | undefined): Promise<Map<number, Court[]>> {
   const groups = new Map<number, Court[]>();
-  for (const court of courtsRepository.listActive()) {
+  for (const court of await courtsRepository.listActive()) {
     if (sport && court.sport !== sport) continue;
     const list = groups.get(court.venue_id) ?? [];
     list.push(court);
@@ -116,19 +118,21 @@ function groupCourtsByVenue(sport: string | undefined): Map<number, Court[]> {
 }
 
 /** Cụm sân đang hoạt động, giới hạn trong 1 tổ chức nếu có slug */
-function activeVenues(orgSlug: string | undefined): VenueRow[] {
-  if (!orgSlug) return venuesRepository.listActive();
-  const org = organizationsRepository.findPublicBySlug(orgSlug);
-  return org ? venuesRepository.listActiveByOrg(org.id) : [];
+async function activeVenues(orgSlug: string | undefined): Promise<VenueRow[]> {
+  if (!orgSlug) return await venuesRepository.listActive();
+  const org = await organizationsRepository.findPublicBySlug(orgSlug);
+  return org ? await venuesRepository.listActiveByOrg(org.id) : [];
 }
 
-export function searchVenues(filters: SearchQuery, favorites: Set<number>): VenueCard[] {
-  const courtsByVenue = groupCourtsByVenue(filters.sport);
-  const cards = activeVenues(filters.org)
-    .map((row) => {
-      const courts = courtsByVenue.get(row.id);
-      return courts?.length ? buildCard(row, courts, filters, favorites) : null;
-    })
-    .filter((card): card is VenueCard => card !== null);
+export async function searchVenues(filters: SearchQuery, favorites: Set<number>): Promise<VenueCard[]> {
+  const courtsByVenue = await groupCourtsByVenue(filters.sport);
+  const cards = (
+    await Promise.all(
+      (await activeVenues(filters.org)).map(async (row) => {
+        const courts = courtsByVenue.get(row.id);
+        return courts?.length ? await buildCard(row, courts, filters, favorites) : null;
+      }),
+    )
+  ).filter((card): card is VenueCard => card !== null);
   return sortCards(cards, filters.sort);
 }

@@ -31,8 +31,12 @@ export const voucherInputSchema = z
 
 export const vouchersService = {
   /** Kiểm tra mã và tính số tiền giảm cho đơn */
-  apply(code: string, venueId: number, subtotal: number): { voucher: Voucher; discount: number } {
-    const voucher = vouchersRepository.findActiveByCode(code.trim());
+  async apply(
+    code: string,
+    venueId: number,
+    subtotal: number,
+  ): Promise<{ voucher: Voucher; discount: number }> {
+    const voucher = await vouchersRepository.findActiveByCode(code.trim());
     if (!voucher) return badRequest('Mã giảm giá không tồn tại');
     if (voucher.venue_id && voucher.venue_id !== venueId) badRequest('Mã giảm giá không áp dụng cho sân này');
     if (voucher.uses_left <= 0) badRequest('Mã giảm giá đã hết lượt');
@@ -45,9 +49,9 @@ export const vouchersService = {
     return { voucher, discount: Math.min(discount, subtotal) };
   },
 
-  create(venueId: number | null, input: unknown): void {
+  async create(venueId: number | null, input: unknown): Promise<void> {
     const data = parse(voucherInputSchema, input);
-    if (vouchersRepository.codeExists(data.code)) badRequest('Mã đã tồn tại');
-    vouchersRepository.create(venueId, data);
+    if (await vouchersRepository.codeExists(data.code)) badRequest('Mã đã tồn tại');
+    await vouchersRepository.create(venueId, data);
   },
 };

@@ -17,10 +17,10 @@ export interface OrgContext {
 }
 
 /** Đọc header X-Org-Id (thiếu thì lấy tổ chức đầu tiên), kiểm tra quyền thành viên */
-export function orgContext(req: Request, _res: Response, next: NextFunction): void {
+export async function orgContext(req: Request, _res: Response, next: NextFunction): Promise<void> {
   const user = currentUser(req);
   const requested = Number(req.get('x-org-id')) || undefined;
-  const memberships = organizationsRepository.listForUser(user.id);
+  const memberships = await organizationsRepository.listForUser(user.id);
   const membership = requested ? memberships.find((m) => m.id === requested) : memberships[0];
 
   let role: OrgRole | undefined = membership?.role;
@@ -34,12 +34,12 @@ export function orgContext(req: Request, _res: Response, next: NextFunction): vo
     if (requested) forbidden('Bạn không phải thành viên của tổ chức này');
     forbidden('Bạn chưa thuộc tổ chức chủ sân nào');
   }
-  const org = organizationsRepository.findById(orgId);
+  const org = await organizationsRepository.findById(orgId);
   if (!org) return notFound('Không tìm thấy tổ chức');
   if (org.status !== 'active' && user.role !== 'admin')
     forbidden('Tổ chức đang bị tạm khoá, vui lòng liên hệ SanGo');
 
-  const access = resolveAccess(org.id, user.id, role);
+  const access = await resolveAccess(org.id, user.id, role);
   req.orgContext = {
     org,
     role,

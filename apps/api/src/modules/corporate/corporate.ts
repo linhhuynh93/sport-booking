@@ -36,62 +36,70 @@ const topupSchema = z.object({
 });
 
 export const corporateRepository = {
-  list: (): CorporateAccount[] => queryAll<CorporateAccount>(`${ACCOUNT_SQL} ORDER BY a.id DESC`),
+  list: async (): Promise<CorporateAccount[]> =>
+    await queryAll<CorporateAccount>(`${ACCOUNT_SQL} ORDER BY a.id DESC`),
 
-  findById: (id: number): CorporateAccount | undefined =>
-    queryOne<CorporateAccount>(`${ACCOUNT_SQL} WHERE a.id = ?`, id),
+  findById: async (id: number): Promise<CorporateAccount | undefined> =>
+    await queryOne<CorporateAccount>(`${ACCOUNT_SQL} WHERE a.id = ?`, id),
 
-  members: (id: number): CorporateMember[] =>
-    queryAll<CorporateMember>(
+  members: async (id: number): Promise<CorporateMember[]> =>
+    await queryAll<CorporateMember>(
       `SELECT u.id AS user_id, u.name, u.phone FROM corporate_members m JOIN users u ON u.id = m.user_id
        WHERE m.account_id = ? ORDER BY u.name`,
       id,
     ),
 
-  topups: (id: number): CorporateTopup[] =>
-    queryAll<CorporateTopup>('SELECT * FROM corporate_topups WHERE account_id = ? ORDER BY id DESC', id),
+  topups: async (id: number): Promise<CorporateTopup[]> =>
+    await queryAll<CorporateTopup>(
+      'SELECT * FROM corporate_topups WHERE account_id = ? ORDER BY id DESC',
+      id,
+    ),
 
   /** Tài khoản doanh nghiệp đang hoạt động của người dùng */
-  forUser: (userId: number): MyCorporate | null =>
-    queryOne<MyCorporate>(
+  forUser: async (userId: number): Promise<MyCorporate | null> =>
+    (await queryOne<MyCorporate>(
       `SELECT a.id, a.name, a.credit FROM corporate_members m JOIN corporate_accounts a ON a.id = m.account_id
        WHERE m.user_id = ? AND a.status = 'active'`,
       userId,
-    ) ?? null,
+    )) ?? null,
 
-  adjustCredit(id: number, delta: number): void {
-    execute('UPDATE corporate_accounts SET credit = credit + ? WHERE id = ?', delta, id);
+  async adjustCredit(id: number, delta: number): Promise<void> {
+    await execute('UPDATE corporate_accounts SET credit = credit + ? WHERE id = ?', delta, id);
   },
 };
 
 export const corporateService = {
-  myAccount(userId: number): MyCorporate | null {
-    return isEnabled('corporate') ? corporateRepository.forUser(userId) : null;
+  async myAccount(userId: number): Promise<MyCorporate | null> {
+    return isEnabled('corporate') ? await corporateRepository.forUser(userId) : null;
   },
 
   /** Trừ tiền khi đặt sân (trong transaction của đơn) */
-  charge(userId: number, amount: number): number {
-    const account = this.myAccount(userId);
+  async charge(userId: number, amount: number): Promise<number> {
+    const account = await this.myAccount(userId);
     if (!account) badRequest('Bạn không thuộc tài khoản doanh nghiệp nào đang hoạt động');
     if (account.credit < amount) {
       badRequest(`Tài khoản ${account.name} chỉ còn ${formatMoney(account.credit)}, không đủ thanh toán`);
     }
-    corporateRepository.adjustCredit(account.id, -amount);
+    await corporateRepository.adjustCredit(account.id, -amount);
     return account.id;
   },
 
-  refund(accountId: number, amount: number): void {
-    if (amount > 0) corporateRepository.adjustCredit(accountId, amount);
+  async refund(accountId: number, amount: number): Promise<void> {
+    if (amount > 0) await corporateRepository.adjustCredit(accountId, amount);
   },
 
-  detail(id: number): CorporateDetail {
-    const account = corporateRepository.findById(id) ?? notFound('Không tìm thấy doanh nghiệp');
-    return { ...account, members: corporateRepository.members(id), topups: corporateRepository.topups(id) };
+  async detail(id: number): Promise<CorporateDetail> {
+    const account = (await corporateRepository.findById(id)) ?? notFound('Không tìm thấy doanh nghiệp');
+    return {
+      ...account,
+      members: await corporateRepository.members(id),
+      topups: await corporateRepository.topups(id),
+    };
   },
 
   /** Phí quản lý theo ngày (doanh thu sàn) */
-  revenueByDay(month: string): Record<string, number> {
-    const rows = queryAll<{ d: string; fee: number }>(
+  async revenueByDay(month: string): Promise<Record<string, number>> {
+    const rows = await queryAll<{ d: string; fee: number }>(
       `SELECT date(created_at, '+7 hours') AS d, SUM(fee) AS fee FROM corporate_topups
        WHERE substr(date(created_at, '+7 hours'), 1, 7) = ? GROUP BY d`,
       month,
@@ -104,33 +112,35 @@ export const corporateService = {
 export const adminCorporateRouter = Router();
 adminCorporateRouter.use('/corporate', requireFeature('corporate'));
 
-adminCorporateRouter.get('/corporate', (_req, res) => {
-  res.json(corporateRepository.list());
+adminCorporateRouter.get('/corporate', async (_req, res) => {
+  res.json(await corporateRepository.list());
 });
 
-adminCorporateRouter.get('/corporate/:id', (req, res) => {
-  res.json(corporateService.detail(parse(idSchema, req.params.id)));
+adminCorporateRouter.get('/corporate/:id', async (req, res) => {
+  res.json(await corporateService.detail(parse(idSchema, req.params.id)));
 });
 
-adminCorporateRouter.post('/corporate', (req, res) => {
+adminCorporateRouter.post('/corporate', async (req, res) => {
   const a = parse(accountSchema, req.body);
-  const id = execute(
-    `INSERT INTO corporate_accounts(name, tax_code, contact_name, contact_phone, email, status)
+  const id = (
+    await execute(
+      `INSERT INTO corporate_accounts(name, tax_code, contact_name, contact_phone, email, status)
      VALUES (?,?,?,?,?,?)`,
-    a.name,
-    a.tax_code,
-    a.contact_name,
-    a.contact_phone,
-    a.email,
-    a.status,
+      a.name,
+      a.tax_code,
+      a.contact_name,
+      a.contact_phone,
+      a.email,
+      a.status,
+    )
   ).lastId;
   res.json({ id });
 });
 
-adminCorporateRouter.put('/corporate/:id', (req, res) => {
+adminCorporateRouter.put('/corporate/:id', async (req, res) => {
   const id = parse(idSchema, req.params.id);
   const a = parse(accountSchema, req.body);
-  execute(
+  await execute(
     `UPDATE corporate_accounts SET name=?, tax_code=?, contact_name=?, contact_phone=?, email=?, status=?
      WHERE id = ?`,
     a.name,
@@ -145,36 +155,36 @@ adminCorporateRouter.put('/corporate/:id', (req, res) => {
 });
 
 /** Doanh nghiệp chuyển khoản → admin ghi nhận nạp tiền (trừ phí quản lý) */
-adminCorporateRouter.post('/corporate/:id/topups', (req, res) => {
-  const account = corporateService.detail(parse(idSchema, req.params.id));
+adminCorporateRouter.post('/corporate/:id/topups', async (req, res) => {
+  const account = await corporateService.detail(parse(idSchema, req.params.id));
   const { amount, note } = parse(topupSchema, req.body);
   const fee = Math.round((amount * settingsRepository.get().corporate_fee_rate) / 100);
-  transaction(() => {
-    execute(
+  await transaction(async () => {
+    await execute(
       'INSERT INTO corporate_topups(account_id, amount, fee, note) VALUES (?,?,?,?)',
       account.id,
       amount,
       fee,
       note,
     );
-    corporateRepository.adjustCredit(account.id, amount - fee);
+    await corporateRepository.adjustCredit(account.id, amount - fee);
   });
   res.json({ ok: true, credit: amount - fee });
 });
 
-adminCorporateRouter.post('/corporate/:id/members', (req, res) => {
-  const account = corporateService.detail(parse(idSchema, req.params.id));
+adminCorporateRouter.post('/corporate/:id/members', async (req, res) => {
+  const account = await corporateService.detail(parse(idSchema, req.params.id));
   const { phone } = parse(z.object({ phone: phoneSchema }), req.body);
-  const user = usersRepository.findByPhone(phone);
+  const user = await usersRepository.findByPhone(phone);
   if (!user) badRequest('Số điện thoại chưa có tài khoản SanGo');
   if (
-    corporateRepository.forUser(user.id) ||
-    queryOne('SELECT 1 FROM corporate_members WHERE user_id = ?', user.id)
+    (await corporateRepository.forUser(user.id)) ||
+    (await queryOne('SELECT 1 FROM corporate_members WHERE user_id = ?', user.id))
   ) {
     badRequest('Người này đã thuộc một tài khoản doanh nghiệp');
   }
-  execute('INSERT INTO corporate_members(account_id, user_id) VALUES (?,?)', account.id, user.id);
-  notificationsService.notify(
+  await execute('INSERT INTO corporate_members(account_id, user_id) VALUES (?,?)', account.id, user.id);
+  await notificationsService.notify(
     user.id,
     `🏢 Bạn được thêm vào tài khoản ${account.name}`,
     'Khi đặt sân, chọn thanh toán "Tài khoản doanh nghiệp" để công ty trả tiền.',
@@ -183,8 +193,8 @@ adminCorporateRouter.post('/corporate/:id/members', (req, res) => {
   res.json({ ok: true });
 });
 
-adminCorporateRouter.delete('/corporate/:id/members/:userId', (req, res) => {
-  execute(
+adminCorporateRouter.delete('/corporate/:id/members/:userId', async (req, res) => {
+  await execute(
     'DELETE FROM corporate_members WHERE account_id = ? AND user_id = ?',
     parse(idSchema, req.params.id),
     parse(idSchema, req.params.userId),

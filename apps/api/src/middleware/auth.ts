@@ -4,11 +4,11 @@ import { forbidden, unauthorized } from '../lib/errors.js';
 import { usersRepository, type UserRow } from '../modules/users/users.repository.js';
 
 /** Đọc token Bearer, gắn req.user nếu hợp lệ (không bắt buộc đăng nhập) */
-export function attachUser(req: Request, _res: Response, next: NextFunction): void {
+export async function attachUser(req: Request, _res: Response, next: NextFunction): Promise<void> {
   const header = req.headers.authorization ?? '';
   if (header.startsWith('Bearer ')) {
     const token = header.slice(7);
-    const user = usersRepository.findByToken(token);
+    const user = await usersRepository.findByToken(token);
     req.token = token;
     if (user?.status === 'active') req.user = user;
   }

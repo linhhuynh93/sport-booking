@@ -29,12 +29,12 @@ const VENUE_STATUS_MESSAGES: Record<
 export const adminManagementRouter = Router();
 
 // ----- cụm sân -----
-adminManagementRouter.get('/venues', (req, res) => {
+adminManagementRouter.get('/venues', async (req, res) => {
   const { status } = parse(
     z.object({ status: optional(z.enum(['pending', 'active', 'suspended', 'rejected'])) }),
     req.query,
   );
-  const rows = queryAll<
+  const rows = await queryAll<
     VenueRow &
       Pick<
         AdminVenue,
@@ -49,35 +49,41 @@ adminManagementRouter.get('/venues', (req, res) => {
      ORDER BY CASE v.status WHEN 'pending' THEN 0 ELSE 1 END, v.id DESC`,
     ...(status ? [status] : []),
   );
-  const list: AdminVenue[] = rows.map((row) => ({
-    ...toVenue(row),
-    owner_name: row.owner_name,
-    owner_phone: row.owner_phone,
-    org_name: row.org_name,
-    org_slug: row.org_slug,
-    court_count: row.court_count,
-    booking_count: row.booking_count,
-    rating: venuesRepository.rating(row.id).avg,
-    courts: queryAll('SELECT name, sport, price FROM courts WHERE venue_id = ?', row.id),
-  }));
+  const list: AdminVenue[] = await Promise.all(
+    rows.map(async (row) => ({
+      ...toVenue(row),
+      owner_name: row.owner_name,
+      owner_phone: row.owner_phone,
+      org_name: row.org_name,
+      org_slug: row.org_slug,
+      court_count: row.court_count,
+      booking_count: row.booking_count,
+      rating: (await venuesRepository.rating(row.id)).avg,
+      courts: await queryAll('SELECT name, sport, price FROM courts WHERE venue_id = ?', row.id),
+    })),
+  );
   res.json(list);
 });
 
-adminManagementRouter.post('/venues/:id/status', (req, res) => {
-  const venue = venuesRepository.findById(parse(idSchema, req.params.id));
+adminManagementRouter.post('/venues/:id/status', async (req, res) => {
+  const venue = await venuesRepository.findById(parse(idSchema, req.params.id));
   if (!venue) return notFound();
   const { status, reason } = parse(
     z.object({ status: z.enum(['active', 'suspended', 'rejected']), reason: textSchema(200) }),
     req.body,
   );
-  venuesRepository.setStatus(venue.id, status);
+  await venuesRepository.setStatus(venue.id, status);
   const [title, body] = VENUE_STATUS_MESSAGES[status](venue.name, reason);
-  organizationsService.notifyVenueTeam(venue.id, NOTIFY.venueStatus, { title, body, link: '/owner/venues' });
+  await organizationsService.notifyVenueTeam(venue.id, NOTIFY.venueStatus, {
+    title,
+    body,
+    link: '/owner/venues',
+  });
   res.json({ ok: true });
 });
 
 // ----- người dùng -----
-adminManagementRouter.get('/users', (req, res) => {
+adminManagementRouter.get('/users', async (req, res) => {
   const query = parse(
     z.object({
       role: optional(z.enum(['player', 'owner', 'admin'])),
@@ -87,9 +93,9 @@ adminManagementRouter.get('/users', (req, res) => {
   );
   const where = createWhere();
   if (query.role) where.add('u.role = ?', query.role);
-  if (query.q) where.add('(u.name LIKE ? OR u.phone LIKE ?)', `%${query.q}%`, `%${query.q}%`);
+  if (query.q) where.add('(u.name ILIKE ? OR u.phone ILIKE ?)', `%${query.q}%`, `%${query.q}%`);
   res.json(
-    queryAll<AdminUser>(
+    await queryAll<AdminUser>(
       `SELECT u.id, u.name, u.phone, u.email, u.role, u.status, u.reputation, u.created_at,
          (SELECT COUNT(*) FROM bookings b WHERE b.user_id = u.id) AS bookings,
          (SELECT COUNT(*) FROM bookings b WHERE b.user_id = u.id AND b.status = 'no_show') AS no_show,
@@ -101,8 +107,8 @@ adminManagementRouter.get('/users', (req, res) => {
   );
 });
 
-adminManagementRouter.post('/users/:id/status', (req, res) => {
-  const target = usersRepository.findById(parse(idSchema, req.params.id));
+adminManagementRouter.post('/users/:id/status', async (req, res) => {
+  const target = await usersRepository.findById(parse(idSchema, req.params.id));
   if (!target) return notFound();
   if (target.id === currentUser(req).id) badRequest('Không thể tự khoá chính mình');
   if (target.role === 'admin' && !isSuperAdmin(currentUser(req))) {
@@ -115,14 +121,14 @@ adminManagementRouter.post('/users/:id/status', (req, res) => {
     }),
     req.body,
   );
-  usersRepository.setStatus(target.id, input.status);
-  if (input.status === 'locked') usersRepository.deleteSessionsOf(target.id);
-  if (input.reputation !== undefined) usersRepository.setReputation(target.id, input.reputation);
+  await usersRepository.setStatus(target.id, input.status);
+  if (input.status === 'locked') await usersRepository.deleteSessionsOf(target.id);
+  if (input.reputation !== undefined) await usersRepository.setReputation(target.id, input.reputation);
   res.json({ ok: true });
 });
 
 // ----- đơn đặt -----
-adminManagementRouter.get('/bookings', (req, res) => {
+adminManagementRouter.get('/bookings', async (req, res) => {
   const query = parse(
     z.object({
       status: optional(z.enum(['pending', 'confirmed', 'completed', 'cancelled', 'no_show'])),
@@ -137,7 +143,7 @@ adminManagementRouter.get('/bookings', (req, res) => {
   if (query.q) {
     const like = `%${query.q}%`;
     where.add(
-      '(b.code LIKE ? OR b.customer_name LIKE ? OR b.customer_phone LIKE ? OR v.name LIKE ?)',
+      '(b.code ILIKE ? OR b.customer_name ILIKE ? OR b.customer_phone ILIKE ? OR v.name ILIKE ?)',
       like,
       like,
       like,
@@ -145,16 +151,16 @@ adminManagementRouter.get('/bookings', (req, res) => {
     );
   }
   res.json(
-    bookingsRepository.findView(`${where.conditions()} ORDER BY b.id DESC LIMIT 300`, ...where.params),
+    await bookingsRepository.findView(`${where.conditions()} ORDER BY b.id DESC LIMIT 300`, ...where.params),
   );
 });
 
 /** Số lượng việc cần xử lý (badge trên menu) */
-adminManagementRouter.get('/badges', (_req, res) => {
+adminManagementRouter.get('/badges', async (_req, res) => {
   res.json({
     pendingVenues:
-      queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM venues WHERE status = 'pending'`)?.n ?? 0,
+      (await queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM venues WHERE status = 'pending'`))?.n ?? 0,
     pendingInvoices:
-      queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM invoices WHERE status = 'pending'`)?.n ?? 0,
+      (await queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM invoices WHERE status = 'pending'`))?.n ?? 0,
   });
 });

@@ -1,14 +1,14 @@
-import { db } from '../db/connection.js';
+import { exec } from '../db/connection.js';
 import { usersRepository } from '../modules/users/users.repository.js';
+import { scheduleJob } from './schedule.js';
 
-/** Dọn dẹp định kỳ: xoá phiên đăng nhập hết hạn, cập nhật thống kê truy vấn SQLite */
-export function runMaintenance(): void {
-  const removed = usersRepository.deleteExpiredSessions();
+/** Dọn dẹp định kỳ: xoá phiên đăng nhập hết hạn, cập nhật thống kê truy vấn PostgreSQL */
+export async function runMaintenance(): Promise<void> {
+  const removed = await usersRepository.deleteExpiredSessions();
   if (removed > 0) console.info(`[maintenance] Đã xoá ${String(removed)} phiên đăng nhập hết hạn`);
-  db.exec('PRAGMA optimize;');
+  await exec('ANALYZE');
 }
 
 export function startMaintenanceJob(intervalMs = 60 * 60_000): NodeJS.Timeout {
-  runMaintenance();
-  return setInterval(runMaintenance, intervalMs);
+  return scheduleJob('maintenance', runMaintenance, intervalMs);
 }

@@ -3,9 +3,27 @@
 #   Chủ sân:     http://localhost:5174
 #   Quản trị:    http://localhost:5175
 #   API:         http://localhost:4000/api
+#   PostgreSQL:  localhost:5432 (sango / sango) – chạy riêng CSDL để dùng với `npm run dev` trên máy:
+#                docker compose -f docker-compose.dev.yml up -d postgres
 name: sango-dev
 
 services:
+  postgres:
+    image: postgres:17-alpine
+    ports:
+      - '5432:5432'
+    environment:
+      POSTGRES_DB: sango
+      POSTGRES_USER: sango
+      POSTGRES_PASSWORD: sango
+    volumes:
+      - dev-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U sango -d sango']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   dev:
     image: node:22-alpine
     working_dir: /app
@@ -17,7 +35,7 @@ services:
       - '5175:5175'
     environment:
       NODE_ENV: development
-      DB_FILE: /data/sango.db
+      DATABASE_URL: postgres://sango:sango@postgres:5432/sango
       # mã nguồn mount từ Windows → cần polling để nhận thay đổi file
       CHOKIDAR_USEPOLLING: 'true'
       VITE_USE_POLLING: 'true'
@@ -27,10 +45,12 @@ services:
       - node-modules:/app/node_modules
       - api-node-modules:/app/apps/api/node_modules
       - web-node-modules:/app/apps/web/node_modules
-      - dev-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   node-modules:
   api-node-modules:
   web-node-modules:
-  dev-data:
+  dev-pg:

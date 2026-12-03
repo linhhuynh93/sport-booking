@@ -15,22 +15,22 @@ const createReviewSchema = z.object({
 export const reviewsRouter = Router();
 
 /** Người chơi đánh giá sau khi đơn hoàn thành */
-reviewsRouter.post('/', requireAuth(), (req, res) => {
+reviewsRouter.post('/', requireAuth(), async (req, res) => {
   const user = currentUser(req);
   const input = parse(createReviewSchema, req.body);
-  const booking = bookingsRepository.findById(input.booking_id);
+  const booking = await bookingsRepository.findById(input.booking_id);
   if (booking?.user_id !== user.id) return notFound('Không tìm thấy đơn');
   if (booking.status !== 'completed') badRequest('Chỉ đánh giá được sau khi đã chơi xong');
-  if (reviewsRepository.existsForBooking(booking.id)) badRequest('Bạn đã đánh giá đơn này');
+  if (await reviewsRepository.existsForBooking(booking.id)) badRequest('Bạn đã đánh giá đơn này');
 
-  reviewsRepository.create({
+  await reviewsRepository.create({
     venueId: booking.venue_id,
     userId: user.id,
     bookingId: booking.id,
     rating: input.rating,
     comment: input.comment,
   });
-  organizationsService.notifyVenueTeam(booking.venue_id, NOTIFY.reviews, {
+  await organizationsService.notifyVenueTeam(booking.venue_id, NOTIFY.reviews, {
     title: `⭐ Đánh giá mới ${input.rating} sao`,
     body: input.comment.slice(0, 120),
     link: '/owner/reviews',

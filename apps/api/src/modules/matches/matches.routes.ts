@@ -5,32 +5,32 @@ import { createMatchSchema, joinSchema, listQuerySchema, matchesService } from '
 
 export const matchesRouter = Router();
 
-matchesRouter.get('/matches', (req, res) => {
-  res.json(matchesService.listOpen(parse(listQuerySchema, req.query), req.user));
+matchesRouter.get('/matches', async (req, res) => {
+  res.json(await matchesService.listOpen(parse(listQuerySchema, req.query), req.user));
 });
 
-matchesRouter.get('/my/matches', requireAuth(), (req, res) => {
-  res.json(matchesService.mine(currentUser(req)));
+matchesRouter.get('/my/matches', requireAuth(), async (req, res) => {
+  res.json(await matchesService.mine(currentUser(req)));
 });
 
-matchesRouter.post('/matches', requireAuth(), (req, res) => {
-  matchesService.create(currentUser(req), parse(createMatchSchema, req.body));
+matchesRouter.post('/matches', requireAuth(), async (req, res) => {
+  await matchesService.create(currentUser(req), parse(createMatchSchema, req.body));
   res.json({ ok: true });
 });
 
-matchesRouter.post('/matches/:id/join', requireAuth(), (req, res) => {
+matchesRouter.post('/matches/:id/join', requireAuth(), async (req, res) => {
   const { message } = parse(joinSchema, req.body);
-  matchesService.join(currentUser(req), parse(idSchema, req.params.id), message);
+  await matchesService.join(currentUser(req), parse(idSchema, req.params.id), message);
   res.json({ ok: true });
 });
 
-matchesRouter.post('/matches/:id/close', requireAuth(), (req, res) => {
-  matchesService.close(currentUser(req), parse(idSchema, req.params.id));
+matchesRouter.post('/matches/:id/close', requireAuth(), async (req, res) => {
+  await matchesService.close(currentUser(req), parse(idSchema, req.params.id));
   res.json({ ok: true });
 });
 
-matchesRouter.post('/match-requests/:id/:action', requireAuth(), (req, res) => {
+matchesRouter.post('/match-requests/:id/:action', requireAuth(), async (req, res) => {
   const accept = req.params.action === 'accept';
-  matchesService.respond(currentUser(req), parse(idSchema, req.params.id), accept);
+  await matchesService.respond(currentUser(req), parse(idSchema, req.params.id), accept);
   res.json({ ok: true });
 });

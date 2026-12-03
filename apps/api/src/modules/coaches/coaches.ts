@@ -38,11 +38,11 @@ const sessionSchema = z.object({
   note: textSchema(300),
 });
 
-const findCoach = (where: string, ...params: (string | number)[]): Coach | undefined =>
-  queryOne<Coach>(`${COACH_SQL} WHERE ${where}`, ...params);
+const findCoach = async (where: string, ...params: (string | number)[]): Promise<Coach | undefined> =>
+  await queryOne<Coach>(`${COACH_SQL} WHERE ${where}`, ...params);
 
-const findSession = (id: number): CoachSession =>
-  queryOne<CoachSession>(`${SESSION_SQL} WHERE s.id = ?`, id) ?? notFound('Không tìm thấy buổi học');
+const findSession = async (id: number): Promise<CoachSession> =>
+  (await queryOne<CoachSession>(`${SESSION_SQL} WHERE s.id = ?`, id)) ?? notFound('Không tìm thấy buổi học');
 
 /** Chuyển trạng thái hợp lệ: [ai được làm, từ trạng thái nào] */
 const TRANSITIONS: Record<
@@ -55,27 +55,27 @@ const TRANSITIONS: Record<
 };
 
 export const coachesService = {
-  mine(userId: number): MyCoaching {
-    const profile = findCoach('c.user_id = ?', userId) ?? null;
+  async mine(userId: number): Promise<MyCoaching> {
+    const profile = (await findCoach('c.user_id = ?', userId)) ?? null;
     return {
       profile,
       teaching: profile
-        ? queryAll<CoachSession>(
+        ? await queryAll<CoachSession>(
             `${SESSION_SQL} WHERE s.coach_id = ? ORDER BY s.date DESC, s.start_hour DESC LIMIT 100`,
             profile.id,
           )
         : [],
-      learning: queryAll<CoachSession>(
+      learning: await queryAll<CoachSession>(
         `${SESSION_SQL} WHERE s.user_id = ? ORDER BY s.date DESC, s.start_hour DESC LIMIT 100`,
         userId,
       ),
     };
   },
 
-  apply(userId: number, input: z.infer<typeof profileSchema>): void {
-    const existing = findCoach('c.user_id = ?', userId);
+  async apply(userId: number, input: z.infer<typeof profileSchema>): Promise<void> {
+    const existing = await findCoach('c.user_id = ?', userId);
     if (existing) {
-      execute(
+      await execute(
         'UPDATE coaches SET sport=?, district=?, bio=?, price_per_hour=?, experience_years=? WHERE id = ?',
         input.sport,
         input.district,
@@ -86,7 +86,7 @@ export const coachesService = {
       );
       return;
     }
-    execute(
+    await execute(
       'INSERT INTO coaches(user_id, sport, district, bio, price_per_hour, experience_years) VALUES (?,?,?,?,?,?)',
       userId,
       input.sport,
@@ -95,8 +95,8 @@ export const coachesService = {
       input.price_per_hour,
       input.experience_years,
     );
-    for (const adminId of usersRepository.adminIds()) {
-      notificationsService.notify(
+    for (const adminId of await usersRepository.adminIds()) {
+      await notificationsService.notify(
         adminId,
         '🎓 Hồ sơ HLV mới chờ duyệt',
         `Môn ${input.sport}, ${input.district}`,
@@ -105,13 +105,14 @@ export const coachesService = {
     }
   },
 
-  book(userId: number, coachId: number, input: z.infer<typeof sessionSchema>): void {
-    const coach = findCoach("c.id = ? AND c.status = 'active'", coachId) ?? notFound('Không tìm thấy HLV');
+  async book(userId: number, coachId: number, input: z.infer<typeof sessionSchema>): Promise<void> {
+    const coach =
+      (await findCoach("c.id = ? AND c.status = 'active'", coachId)) ?? notFound('Không tìm thấy HLV');
     if (coach.user_id === userId) badRequest('Không thể tự đặt buổi học với chính mình');
     if (input.date < todayVN() || input.date > addDays(todayVN(), 60))
       badRequest('Ngày học không hợp lệ (trong 60 ngày tới)');
     const end = input.start_hour + input.hours;
-    const clash = queryOne(
+    const clash = await queryOne(
       `SELECT 1 FROM coach_sessions WHERE coach_id = ? AND date = ? AND status IN ('pending','confirmed')
        AND start_hour < ? AND start_hour + hours > ?`,
       coach.id,
@@ -122,7 +123,7 @@ export const coachesService = {
     if (clash) badRequest('HLV đã có lịch dạy vào giờ này, hãy chọn giờ khác');
     const price = coach.price_per_hour * input.hours;
     // học phí thanh toán online (mô phỏng); sàn giữ tiền và trả HLV khi đối soát
-    execute(
+    await execute(
       `INSERT INTO coach_sessions(coach_id, user_id, date, start_hour, hours, price, commission, note)
        VALUES (?,?,?,?,?,?,?,?)`,
       coach.id,
@@ -134,7 +135,7 @@ export const coachesService = {
       commissionOf(price, settingsRepository.get().coach_commission_rate),
       input.note,
     );
-    notificationsService.notify(
+    await notificationsService.notify(
       coach.user_id,
       '🎓 Có học viên đặt buổi học',
       `${formatSlot(input.date, input.start_hour, end)} · ${formatMoney(price)}. Vào mục HLV để xác nhận.`,
@@ -142,16 +143,20 @@ export const coachesService = {
     );
   },
 
-  changeStatus(userId: number, sessionId: number, to: Exclude<CoachSessionStatus, 'pending'>): void {
-    const s = findSession(sessionId);
-    const coach = findCoach('c.id = ?', s.coach_id);
+  async changeStatus(
+    userId: number,
+    sessionId: number,
+    to: Exclude<CoachSessionStatus, 'pending'>,
+  ): Promise<void> {
+    const s = await findSession(sessionId);
+    const coach = await findCoach('c.id = ?', s.coach_id);
     const isCoach = coach?.user_id === userId;
     if (!isCoach && s.user_id !== userId) return notFound('Không tìm thấy buổi học');
     const rule = TRANSITIONS[to];
     if (rule.by === 'coach' && !isCoach) badRequest('Chỉ HLV mới thực hiện được thao tác này');
     if (!rule.from.includes(s.status)) badRequest('Trạng thái buổi học không cho phép thao tác này');
     if (to === 'cancelled' && !isCoach && s.date <= todayVN()) badRequest('Chỉ huỷ được trước ngày học');
-    execute(
+    await execute(
       `UPDATE coach_sessions SET status = ?${to === 'cancelled' ? ', commission = 0' : ''} WHERE id = ?`,
       to,
       s.id,
@@ -162,7 +167,7 @@ export const coachesService = {
       completed: '🏁 Buổi học đã hoàn thành',
       cancelled: '❌ Buổi học đã bị huỷ',
     }[to];
-    notificationsService.notify(
+    await notificationsService.notify(
       other,
       label,
       `${formatSlot(s.date, s.start_hour, s.start_hour + s.hours)} – môn ${s.sport}.${to === 'cancelled' ? ' Học phí được hoàn 100%.' : ''}`,
@@ -170,8 +175,8 @@ export const coachesService = {
     );
   },
 
-  revenueByDay(month: string): Record<string, number> {
-    const rows = queryAll<{ d: string; amount: number }>(
+  async revenueByDay(month: string): Promise<Record<string, number>> {
+    const rows = await queryAll<{ d: string; amount: number }>(
       `SELECT date AS d, SUM(commission) AS amount FROM coach_sessions
        WHERE status IN ('confirmed','completed') AND substr(date, 1, 7) = ? GROUP BY date`,
       month,
@@ -184,7 +189,7 @@ export const coachesService = {
 export const coachesRouter = Router();
 coachesRouter.use(['/coaches', '/coach-sessions', '/my/coaching'], requireFeature('coaches'));
 
-coachesRouter.get('/coaches', (req, res) => {
+coachesRouter.get('/coaches', async (req, res) => {
   const q = parse(
     z.object({ sport: optional(z.string().max(30)), district: optional(z.string().max(60)) }),
     req.query,
@@ -199,26 +204,30 @@ coachesRouter.get('/coaches', (req, res) => {
     where += ' AND c.district = ?';
     params.push(q.district);
   }
-  res.json(queryAll<Coach>(`${COACH_SQL} WHERE ${where} ORDER BY session_count DESC, c.id`, ...params));
+  res.json(await queryAll<Coach>(`${COACH_SQL} WHERE ${where} ORDER BY session_count DESC, c.id`, ...params));
 });
 
-coachesRouter.get('/my/coaching', requireAuth(), (req, res) => {
-  res.json(coachesService.mine(currentUser(req).id));
+coachesRouter.get('/my/coaching', requireAuth(), async (req, res) => {
+  res.json(await coachesService.mine(currentUser(req).id));
 });
 
-coachesRouter.post('/coaches/apply', requireAuth(), (req, res) => {
-  coachesService.apply(currentUser(req).id, parse(profileSchema, req.body));
+coachesRouter.post('/coaches/apply', requireAuth(), async (req, res) => {
+  await coachesService.apply(currentUser(req).id, parse(profileSchema, req.body));
   res.json({ ok: true });
 });
 
-coachesRouter.post('/coaches/:id/sessions', requireAuth(), (req, res) => {
-  coachesService.book(currentUser(req).id, parse(idSchema, req.params.id), parse(sessionSchema, req.body));
+coachesRouter.post('/coaches/:id/sessions', requireAuth(), async (req, res) => {
+  await coachesService.book(
+    currentUser(req).id,
+    parse(idSchema, req.params.id),
+    parse(sessionSchema, req.body),
+  );
   res.json({ ok: true });
 });
 
-coachesRouter.post('/coach-sessions/:id/status', requireAuth(), (req, res) => {
+coachesRouter.post('/coach-sessions/:id/status', requireAuth(), async (req, res) => {
   const { status } = parse(z.object({ status: z.enum(['confirmed', 'completed', 'cancelled']) }), req.body);
-  coachesService.changeStatus(currentUser(req).id, parse(idSchema, req.params.id), status);
+  await coachesService.changeStatus(currentUser(req).id, parse(idSchema, req.params.id), status);
   res.json({ ok: true });
 });
 
@@ -226,15 +235,16 @@ coachesRouter.post('/coach-sessions/:id/status', requireAuth(), (req, res) => {
 export const adminCoachesRouter = Router();
 adminCoachesRouter.use('/coaches', requireFeature('coaches'));
 
-adminCoachesRouter.get('/coaches', (_req, res) => {
-  res.json(queryAll<Coach>(`${COACH_SQL} ORDER BY c.status = 'pending' DESC, c.id DESC`));
+adminCoachesRouter.get('/coaches', async (_req, res) => {
+  res.json(await queryAll<Coach>(`${COACH_SQL} ORDER BY c.status = 'pending' DESC, c.id DESC`));
 });
 
-adminCoachesRouter.post('/coaches/:id/status', (req, res) => {
+adminCoachesRouter.post('/coaches/:id/status', async (req, res) => {
   const { status } = parse(z.object({ status: z.enum(['active', 'suspended']) }), req.body);
-  const coach = findCoach('c.id = ?', parse(idSchema, req.params.id)) ?? notFound('Không tìm thấy HLV');
-  execute('UPDATE coaches SET status = ? WHERE id = ?', status, coach.id);
-  notificationsService.notify(
+  const coach =
+    (await findCoach('c.id = ?', parse(idSchema, req.params.id))) ?? notFound('Không tìm thấy HLV');
+  await execute('UPDATE coaches SET status = ? WHERE id = ?', status, coach.id);
+  await notificationsService.notify(
     coach.user_id,
     status === 'active' ? '🎓 Hồ sơ HLV đã được duyệt' : '⚠️ Hồ sơ HLV bị tạm ngưng',
     status === 'active'

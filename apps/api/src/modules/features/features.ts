@@ -86,20 +86,42 @@ export const FEATURES: Record<FeatureKey, FeatureDef> = {
 export const FEATURE_KEYS = Object.keys(FEATURES) as FeatureKey[];
 const settingKey = (key: FeatureKey): string => `feature.${key}`;
 
+/** Cờ chức năng giữ trong bộ nhớ (đọc ở mọi request), làm mới mỗi CACHE_MS và ngay khi bật/tắt */
+const CACHE_MS = 15_000;
+let cache = Object.fromEntries(FEATURE_KEYS.map((k) => [k, false])) as FeatureFlags;
+
 export const featuresRepository = {
-  ensureDefaults(): void {
+  async ensureDefaults(): Promise<void> {
     // mặc định tắt: admin bật dần theo giai đoạn
     for (const key of FEATURE_KEYS) {
-      execute('INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)', settingKey(key), '0');
+      await execute(
+        'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT DO NOTHING',
+        settingKey(key),
+        '0',
+      );
     }
   },
 
-  flags(): FeatureFlags {
-    const rows = queryAll<{ key: string; value: string }>(
+  async refresh(): Promise<FeatureFlags> {
+    const rows = await queryAll<{ key: string; value: string }>(
       "SELECT key, value FROM settings WHERE key LIKE 'feature.%'",
     );
     const on = new Set(rows.filter((r) => r.value === '1').map((r) => r.key));
-    return Object.fromEntries(FEATURE_KEYS.map((k) => [k, on.has(settingKey(k))])) as FeatureFlags;
+    cache = Object.fromEntries(FEATURE_KEYS.map((k) => [k, on.has(settingKey(k))])) as FeatureFlags;
+    return cache;
+  },
+
+  async startCache(): Promise<NodeJS.Timeout> {
+    await this.refresh();
+    return setInterval(() => {
+      this.refresh().catch((error: unknown) => {
+        console.error('[features] Không làm mới được cờ chức năng:', error);
+      });
+    }, CACHE_MS).unref();
+  },
+
+  flags(): FeatureFlags {
+    return cache;
   },
 
   list(): FeatureInfo[] {
@@ -107,14 +129,15 @@ export const featuresRepository = {
     return FEATURE_KEYS.map((key) => ({ key, ...FEATURES[key], enabled: flags[key] }));
   },
 
-  set(keys: FeatureKey[], enabled: boolean): void {
+  async set(keys: FeatureKey[], enabled: boolean): Promise<void> {
     for (const key of keys) {
-      execute(
+      await execute(
         'INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
         settingKey(key),
         enabled ? '1' : '0',
       );
     }
+    await this.refresh();
   },
 };
 
@@ -135,7 +158,7 @@ adminFeaturesRouter.get('/features', (_req, res) => {
   res.json(featuresRepository.list());
 });
 
-adminFeaturesRouter.put('/features', (req, res) => {
+adminFeaturesRouter.put('/features', async (req, res) => {
   const { keys, enabled } = parse(
     z.object({
       keys: z.array(z.enum(FEATURE_KEYS as [FeatureKey, ...FeatureKey[]])).min(1),
@@ -143,6 +166,6 @@ adminFeaturesRouter.put('/features', (req, res) => {
     }),
     req.body,
   );
-  featuresRepository.set(keys, enabled);
+  await featuresRepository.set(keys, enabled);
   res.json(featuresRepository.list());
 });

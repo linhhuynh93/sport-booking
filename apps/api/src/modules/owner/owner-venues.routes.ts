@@ -50,29 +50,31 @@ const toCourtRow = (c: z.infer<typeof courtSchema>): Parameters<typeof courtsRep
 
 export const ownerVenuesRouter = Router();
 
-ownerVenuesRouter.get('/venues', (req, res) => {
+ownerVenuesRouter.get('/venues', async (req, res) => {
   const ctx = currentOrg(req);
   const scope = ctx.venueScope;
-  const rows = venuesRepository.listByOrg(ctx.org.id).filter((v) => !scope || scope.includes(v.id));
-  const list: OwnerVenue[] = rows.map((row) => {
-    const rating = venuesRepository.rating(row.id);
-    return {
-      ...toVenue(row),
-      courts: courtsRepository.listByVenue(row.id),
-      rating: rating.avg,
-      review_count: rating.n,
-    };
-  });
+  const rows = (await venuesRepository.listByOrg(ctx.org.id)).filter((v) => !scope || scope.includes(v.id));
+  const list: OwnerVenue[] = await Promise.all(
+    rows.map(async (row) => {
+      const rating = await venuesRepository.rating(row.id);
+      return {
+        ...toVenue(row),
+        courts: await courtsRepository.listByVenue(row.id),
+        rating: rating.avg,
+        review_count: rating.n,
+      };
+    }),
+  );
   res.json(list);
 });
 
-ownerVenuesRouter.post('/venues', requirePerm('venues.manage'), (req, res) => {
+ownerVenuesRouter.post('/venues', requirePerm('venues.manage'), async (req, res) => {
   const user = currentUser(req);
   const { org } = currentOrg(req);
   const input = parse(venueSchema, req.body);
-  const id = venuesRepository.create(org.id, user.id, input);
-  for (const adminId of usersRepository.adminIds()) {
-    notificationsService.notify(
+  const id = await venuesRepository.create(org.id, user.id, input);
+  for (const adminId of await usersRepository.adminIds()) {
+    await notificationsService.notify(
       adminId,
       '🏟️ Cụm sân mới chờ duyệt',
       `${input.name} – ${org.name}`,
@@ -82,20 +84,20 @@ ownerVenuesRouter.post('/venues', requirePerm('venues.manage'), (req, res) => {
   res.json({ id });
 });
 
-ownerVenuesRouter.put('/venues/:id', requirePerm('venues.manage'), (req, res) => {
-  const venue = ownVenue(currentOrg(req), parse(idSchema, req.params.id));
-  venuesRepository.update(venue.id, parse(venueSchema, req.body));
+ownerVenuesRouter.put('/venues/:id', requirePerm('venues.manage'), async (req, res) => {
+  const venue = await ownVenue(currentOrg(req), parse(idSchema, req.params.id));
+  await venuesRepository.update(venue.id, parse(venueSchema, req.body));
   res.json({ ok: true });
 });
 
-ownerVenuesRouter.post('/venues/:id/courts', requirePerm('venues.manage'), (req, res) => {
-  const venue = ownVenue(currentOrg(req), parse(idSchema, req.params.id));
-  const id = courtsRepository.create(venue.id, toCourtRow(parse(courtSchema, req.body)));
+ownerVenuesRouter.post('/venues/:id/courts', requirePerm('venues.manage'), async (req, res) => {
+  const venue = await ownVenue(currentOrg(req), parse(idSchema, req.params.id));
+  const id = await courtsRepository.create(venue.id, toCourtRow(parse(courtSchema, req.body)));
   res.json({ id });
 });
 
-ownerVenuesRouter.put('/courts/:id', requirePerm('venues.manage'), (req, res) => {
-  const { court } = ownCourt(currentOrg(req), parse(idSchema, req.params.id));
-  courtsRepository.update(court.id, toCourtRow(parse(courtSchema, req.body)));
+ownerVenuesRouter.put('/courts/:id', requirePerm('venues.manage'), async (req, res) => {
+  const { court } = await ownCourt(currentOrg(req), parse(idSchema, req.params.id));
+  await courtsRepository.update(court.id, toCourtRow(parse(courtSchema, req.body)));
   res.json({ ok: true });
 });

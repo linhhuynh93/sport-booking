@@ -39,19 +39,19 @@ export const createInvoiceSchema = z.discriminatedUnion('kind', [
 ]);
 export type CreateInvoiceBody = z.infer<typeof createInvoiceSchema>;
 
-function loadOrg(orgId: number): Organization {
-  return organizationsRepository.findById(orgId) ?? notFound('Không tìm thấy tổ chức');
+async function loadOrg(orgId: number): Promise<Organization> {
+  return (await organizationsRepository.findById(orgId)) ?? notFound('Không tìm thấy tổ chức');
 }
 
 /** Gói đang hiệu lực của tổ chức */
-export function planOf(orgId: number): PlanCode {
-  const org = organizationsRepository.findById(orgId);
+export async function planOf(orgId: number): Promise<PlanCode> {
+  const org = await organizationsRepository.findById(orgId);
   return org ? effectivePlan(org) : 'free';
 }
 
 /** % hoa hồng áp dụng cho đơn online của tổ chức */
-export function commissionRateFor(orgId: number): number {
-  return PLANS[planOf(orgId)].commission_rate ?? settingsRepository.get().commission_rate;
+export async function commissionRateFor(orgId: number): Promise<number> {
+  return PLANS[await planOf(orgId)].commission_rate ?? settingsRepository.get().commission_rate;
 }
 
 /** Ngày hết hạn mới: cộng dồn nếu đang còn hạn */
@@ -61,47 +61,50 @@ function extend(current: string | null, days: number): string {
   return addDays(base, days);
 }
 
-function applyPaid(invoice: Invoice): string {
+async function applyPaid(invoice: Invoice): Promise<string> {
   if (invoice.kind === 'plan') {
-    const org = loadOrg(invoice.organization_id);
+    const org = await loadOrg(invoice.organization_id);
     const plan = invoice.item as PlanCode;
     // đổi gói khác thì tính lại từ hôm nay, cùng gói thì cộng dồn
     const current = effectivePlan(org) === plan ? org.plan_expires_at : null;
     const until = extend(current, invoice.days);
-    billingRepository.setPlan(org.id, plan, until);
+    await billingRepository.setPlan(org.id, plan, until);
     return `Gói ${PLANS[plan].name} đã kích hoạt đến ${until}.`;
   }
-  const venue = venuesRepository.findById(invoice.venue_id ?? 0) ?? notFound('Không tìm thấy cụm sân');
+  const venue =
+    (await venuesRepository.findById(invoice.venue_id ?? 0)) ?? notFound('Không tìm thấy cụm sân');
   const until = extend(venue.featured_until, invoice.days);
-  billingRepository.setFeatured(venue.id, until);
+  await billingRepository.setFeatured(venue.id, until);
   return `${venue.name} được đẩy lên nổi bật đến ${until}.`;
 }
 
 export const billingService = {
-  overview(orgId: number): BillingOverview {
-    const org = loadOrg(orgId);
+  async overview(orgId: number): Promise<BillingOverview> {
+    const org = await loadOrg(orgId);
     const plan = effectivePlan(org);
     return {
       plan,
       plan_expires_at: plan === 'free' ? null : org.plan_expires_at,
-      commission_rate: commissionRateFor(orgId),
-      member_count: organizationsRepository.counts(orgId).member_count,
+      commission_rate: await commissionRateFor(orgId),
+      member_count: (await organizationsRepository.counts(orgId)).member_count,
       plans: Object.values(PLANS),
       boosts: BOOSTS.map((b) => ({ ...b, price: boostPrice(b, plan) })),
       prepay_discounts: PREPAY_DISCOUNTS,
-      venues: venuesRepository
-        .listByOrg(orgId)
-        .map((v) => ({ venue_id: v.id, name: v.name, featured_until: v.featured_until })),
-      invoices: billingRepository.listByOrg(orgId),
+      venues: (await venuesRepository.listByOrg(orgId)).map((v) => ({
+        venue_id: v.id,
+        name: v.name,
+        featured_until: v.featured_until,
+      })),
+      invoices: await billingRepository.listByOrg(orgId),
       platform_bank: settingsRepository.get().platform_bank,
     };
   },
 
-  createInvoice(orgId: number, userId: number, body: CreateInvoiceBody): Invoice {
-    const org = loadOrg(orgId);
+  async createInvoice(orgId: number, userId: number, body: CreateInvoiceBody): Promise<Invoice> {
+    const org = await loadOrg(orgId);
     if (body.kind === 'plan') {
       const plan = PLANS[body.plan];
-      return billingRepository.insert(
+      return await billingRepository.insert(
         {
           organization_id: org.id,
           kind: 'plan',
@@ -115,13 +118,13 @@ export const billingService = {
       );
     }
     const boost = BOOSTS.find((b) => b.code === body.boost) ?? badRequest('Gói đẩy top không hợp lệ');
-    const venue = venuesRepository.findById(body.venue_id);
+    const venue = await venuesRepository.findById(body.venue_id);
     if (venue?.organization_id !== org.id) return notFound('Không tìm thấy cụm sân');
     if (venue.status !== 'active') badRequest('Cụm sân cần được duyệt trước khi đẩy top');
-    if (billingRepository.hasPendingBoost(venue.id)) {
+    if (await billingRepository.hasPendingBoost(venue.id)) {
       badRequest('Cụm sân này đã có hoá đơn đẩy top chờ thanh toán');
     }
-    return billingRepository.insert(
+    return await billingRepository.insert(
       {
         organization_id: org.id,
         kind: 'boost',
@@ -135,24 +138,24 @@ export const billingService = {
     );
   },
 
-  cancelInvoice(orgId: number | null, invoiceId: number): void {
-    const invoice = billingRepository.findById(invoiceId);
+  async cancelInvoice(orgId: number | null, invoiceId: number): Promise<void> {
+    const invoice = await billingRepository.findById(invoiceId);
     if (!invoice || (orgId !== null && invoice.organization_id !== orgId))
       return notFound('Không tìm thấy hoá đơn');
     if (invoice.status !== 'pending') badRequest('Chỉ huỷ được hoá đơn chờ thanh toán');
-    billingRepository.setStatus(invoice.id, 'cancelled');
+    await billingRepository.setStatus(invoice.id, 'cancelled');
   },
 
   /** Admin xác nhận đã nhận chuyển khoản → kích hoạt dịch vụ */
-  markPaid(invoiceId: number): void {
-    const invoice = billingRepository.findById(invoiceId) ?? notFound('Không tìm thấy hoá đơn');
+  async markPaid(invoiceId: number): Promise<void> {
+    const invoice = (await billingRepository.findById(invoiceId)) ?? notFound('Không tìm thấy hoá đơn');
     if (invoice.status !== 'pending') badRequest('Hoá đơn không ở trạng thái chờ thanh toán');
-    const message = transaction(() => {
-      billingRepository.setStatus(invoice.id, 'paid');
-      return applyPaid(invoice);
+    const message = await transaction(async () => {
+      await billingRepository.setStatus(invoice.id, 'paid');
+      return await applyPaid(invoice);
     });
-    for (const userId of organizationsRepository.memberIds(invoice.organization_id, ['owner'])) {
-      notificationsService.notify(
+    for (const userId of await organizationsRepository.memberIds(invoice.organization_id, ['owner'])) {
+      await notificationsService.notify(
         userId,
         '💳 Đã nhận thanh toán',
         `Hoá đơn ${invoice.code} (${formatMoney(invoice.amount)}). ${message}`,
@@ -162,33 +165,33 @@ export const billingService = {
   },
 
   /** Admin đặt gói trực tiếp (tặng gói dùng thử, xử lý ngoại lệ) */
-  setPlan(orgId: number, plan: PlanCode, expiresAt: string | null): void {
-    loadOrg(orgId);
-    billingRepository.setPlan(orgId, plan, plan === 'free' ? null : expiresAt);
+  async setPlan(orgId: number, plan: PlanCode, expiresAt: string | null): Promise<void> {
+    await loadOrg(orgId);
+    await billingRepository.setPlan(orgId, plan, plan === 'free' ? null : expiresAt);
   },
 
-  revenue(month: string): AdminRevenue {
-    const fees = queryAll<{ d: string; commission: number; service_fee: number; addons: number }>(
+  async revenue(month: string): Promise<AdminRevenue> {
+    const fees = await queryAll<{ d: string; commission: number; service_fee: number; addons: number }>(
       `SELECT date AS d, SUM(commission - addon_commission) AS commission, SUM(service_fee) AS service_fee,
          SUM(addon_commission) AS addons FROM bookings
        WHERE source = 'online' AND status IN ('confirmed','completed') AND substr(date,1,7) = ?
        GROUP BY date ORDER BY date`,
       month,
     );
-    const services = billingRepository.paidByDay(month);
-    const ads = adsService.revenueByDay(month);
+    const services = await billingRepository.paidByDay(month);
+    const ads = await adsService.revenueByDay(month);
     const extra = {
       ads,
-      membership: membershipService.revenueByDay(month),
-      tournaments: tournamentsService.revenueByDay(month),
-      coaches: coachesService.revenueByDay(month),
-      corporate: corporateService.revenueByDay(month),
+      membership: await membershipService.revenueByDay(month),
+      tournaments: await tournamentsService.revenueByDay(month),
+      coaches: await coachesService.revenueByDay(month),
+      corporate: await corporateService.revenueByDay(month),
     };
     for (const byDay of Object.values(extra)) {
       for (const [d, amount] of Object.entries(byDay)) services[d] = (services[d] ?? 0) + amount;
     }
     const total = (byDay: Record<string, number>): number => Object.values(byDay).reduce((s, x) => s + x, 0);
-    const byKind = billingRepository.paidByKind(month);
+    const byKind = await billingRepository.paidByKind(month);
     const dates = [...new Set([...fees.map((f) => f.d), ...Object.keys(services)])].sort();
     const days = dates.map((date) => {
       const f = fees.find((x) => x.d === date);
@@ -219,15 +222,15 @@ export const billingService = {
     for (const [source, feature] of optional)
       if (source.amount > 0 || isEnabled(feature)) sources.push(source);
     const plans: Record<PlanCode, number> = { free: 0, pro: 0, business: 0 };
-    for (const org of organizationsRepository.listAll()) plans[effectivePlan(org)]++;
+    for (const org of await organizationsRepository.listAll()) plans[effectivePlan(org)]++;
     return {
       month,
       total: sources.reduce((s, x) => s + x.amount, 0),
       sources,
       days,
       plans,
-      pending: billingRepository.list('pending'),
-      recent: billingRepository.list(undefined, 30).filter((i) => i.status !== 'pending'),
+      pending: await billingRepository.list('pending'),
+      recent: (await billingRepository.list(undefined, 30)).filter((i) => i.status !== 'pending'),
     };
   },
 };

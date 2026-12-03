@@ -11,8 +11,8 @@ export interface Slot {
 }
 
 /** true nếu sân đã có đơn (chưa huỷ) giao với khoảng giờ [start, end) */
-export function hasConflict(courtId: number, { date, start, end }: Slot): boolean {
-  return exists(
+export async function hasConflict(courtId: number, { date, start, end }: Slot): Promise<boolean> {
+  return await exists(
     `SELECT 1 FROM bookings WHERE court_id = ? AND date = ? AND status != 'cancelled'
      AND start_hour < ? AND end_hour > ?`,
     courtId,
@@ -42,8 +42,14 @@ export function weeklyDates(firstDate: string, weeks: number): string[] {
 }
 
 /** Ném lỗi nếu bất kỳ buổi nào bị trùng lịch */
-export function assertNoConflicts(courtId: number, dates: string[], start: number, end: number): void {
-  const clashes = dates.filter((date) => hasConflict(courtId, { date, start, end }));
+export async function assertNoConflicts(
+  courtId: number,
+  dates: string[],
+  start: number,
+  end: number,
+): Promise<void> {
+  const clashes: string[] = [];
+  for (const date of dates) if (await hasConflict(courtId, { date, start, end })) clashes.push(date);
   if (clashes.length)
     badRequest(`Khung giờ đã có người đặt vào ngày: ${clashes.join(', ')}. Vui lòng chọn giờ khác.`);
 }

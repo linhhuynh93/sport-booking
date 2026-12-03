@@ -16,42 +16,44 @@ import { searchQuerySchema, searchVenues } from './venues.search.js';
 
 export const venuesRouter = Router();
 
-venuesRouter.get('/', (req, res) => {
+venuesRouter.get('/', async (req, res) => {
   const filters = parse(searchQuerySchema, req.query);
-  const favorites = new Set(req.user ? favoritesRepository.venueIds(req.user.id) : []);
-  res.json(searchVenues(filters, favorites));
+  const favorites = new Set(req.user ? await favoritesRepository.venueIds(req.user.id) : []);
+  res.json(await searchVenues(filters, favorites));
 });
 
-venuesRouter.get('/:id', (req, res) => {
+venuesRouter.get('/:id', async (req, res) => {
   const id = parse(idSchema, req.params.id);
-  const row = venuesRepository.findById(id);
+  const row = await venuesRepository.findById(id);
   const user = req.user;
   const isMember =
-    !!user && row?.organization_id != null && !!organizationsRepository.roleOf(row.organization_id, user.id);
+    !!user &&
+    row?.organization_id != null &&
+    !!(await organizationsRepository.roleOf(row.organization_id, user.id));
   const canSeeHidden = isMember || user?.role === 'admin';
-  if (!row || (!venuesRepository.isOpen(row) && !canSeeHidden)) notFound('Không tìm thấy cụm sân');
+  if (!row || (!(await venuesRepository.isOpen(row)) && !canSeeHidden)) notFound('Không tìm thấy cụm sân');
 
   const date = parse(optional(dateSchema), req.query.date) ?? todayVN();
   const { bank_info: _private, ...venue } = toVenue(row);
-  const rating = venuesRepository.rating(id);
+  const rating = await venuesRepository.rating(id);
 
   const detail: VenueDetail = {
     venue: {
       ...venue,
-      owner_name: venuesRepository.ownerName(venue.owner_id),
-      organization: organizationsRepository.findPublicById(venue.organization_id),
+      owner_name: await venuesRepository.ownerName(venue.owner_id),
+      organization: await organizationsRepository.findPublicById(venue.organization_id),
       rating: rating.avg,
       review_count: rating.n,
-      is_favorite: user ? favoritesRepository.has(user.id, id) : false,
+      is_favorite: user ? await favoritesRepository.has(user.id, id) : false,
     },
     date,
     now: nowVN(),
-    courts: courtsRepository.listByVenue(id, true),
-    booked: bookingsRepository.bookedSlots(id, date),
-    reviews: reviewsRepository.listByVenue(id),
-    matches: matchesRepository.openAtVenue(id, todayVN()),
-    vouchers: vouchersRepository.availableFor(id, todayVN()),
-    addons: isEnabled('upsell') ? addonsRepository.listByVenue(id, true) : [],
+    courts: await courtsRepository.listByVenue(id, true),
+    booked: await bookingsRepository.bookedSlots(id, date),
+    reviews: await reviewsRepository.listByVenue(id),
+    matches: await matchesRepository.openAtVenue(id, todayVN()),
+    vouchers: await vouchersRepository.availableFor(id, todayVN()),
+    addons: isEnabled('upsell') ? await addonsRepository.listByVenue(id, true) : [],
   };
   res.json(detail);
 });

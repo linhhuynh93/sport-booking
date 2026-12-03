@@ -56,21 +56,21 @@ const PLAYER_MESSAGES: Record<string, (b: Booking, extra: string) => [string, st
 };
 
 export const ownerBookingsService = {
-  createWalkin(ctx: OrgContext, input: z.infer<typeof walkinSchema>): number {
-    const { court, venue } = ownCourt(ctx, input.court_id);
+  async createWalkin(ctx: OrgContext, input: z.infer<typeof walkinSchema>): Promise<number> {
+    const { court, venue } = await ownCourt(ctx, input.court_id);
     const { date, start_hour: start, end_hour: end } = input;
     assertValidSlot(venue, court, { date, start, end }, true);
     const isBlock = input.source === 'block';
 
-    return transaction(() => {
+    return await transaction(async () => {
       const dates = weeklyDates(date, input.repeat_weeks);
-      assertNoConflicts(court.id, dates, start, end);
+      await assertNoConflicts(court.id, dates, start, end);
       const group = dates.length > 1 ? newRecurringGroup() : null;
       for (const d of dates) {
         const price = isBlock ? 0 : (input.total ?? calcSubtotal(court, venue, d, start, end));
-        bookingsRepository.insert({
+        await bookingsRepository.insert({
           service_fee: 0,
-          code: bookingsRepository.generateCode(),
+          code: await bookingsRepository.generateCode(),
           court_id: court.id,
           venue_id: venue.id,
           user_id: null,
@@ -100,8 +100,8 @@ export const ownerBookingsService = {
     });
   },
 
-  changeStatus(ctx: OrgContext, bookingId: number, to: BookingStatus, reason: string): void {
-    const booking = ownBooking(ctx, bookingId);
+  async changeStatus(ctx: OrgContext, bookingId: number, to: BookingStatus, reason: string): Promise<void> {
+    const booking = await ownBooking(ctx, bookingId);
     const allowed = OWNER_TRANSITIONS[booking.status] ?? [];
     if (!allowed.includes(to)) {
       badRequest(`Không thể chuyển từ "${BOOKING_STATUS[booking.status]}" sang "${BOOKING_STATUS[to]}"`);
@@ -114,29 +114,30 @@ export const ownerBookingsService = {
     if (refundOnline) {
       paymentStatus = 'refunded';
       refund = booking.total;
-      if (booking.corporate_id != null) corporateService.refund(booking.corporate_id, refund);
+      if (booking.corporate_id != null) await corporateService.refund(booking.corporate_id, refund);
     }
     if (to === 'completed' && paymentStatus === 'unpaid') paymentStatus = 'paid';
     const noteSuffix = to === 'cancelled' && reason ? ` [Sân huỷ: ${reason}]` : '';
-    bookingsRepository.updateStatus(booking.id, { status: to, paymentStatus, refund, noteSuffix });
+    await bookingsRepository.updateStatus(booking.id, { status: to, paymentStatus, refund, noteSuffix });
 
-    if (to === 'cancelled') matchesRepository.closeByBooking(booking.id);
+    if (to === 'cancelled') await matchesRepository.closeByBooking(booking.id);
     if (booking.user_id == null) return;
 
     // điểm uy tín: bị trừ khi bùng, hoàn lại nếu chủ sân sửa nhầm
-    if (to === 'no_show') usersRepository.adjustReputation(booking.user_id, -BOOKING_RULES.noShowPenalty);
+    if (to === 'no_show')
+      await usersRepository.adjustReputation(booking.user_id, -BOOKING_RULES.noShowPenalty);
     if (booking.status === 'no_show')
-      usersRepository.adjustReputation(booking.user_id, BOOKING_RULES.noShowPenalty);
+      await usersRepository.adjustReputation(booking.user_id, BOOKING_RULES.noShowPenalty);
 
     const refundText = refund && to === 'cancelled' ? ` Hoàn ${formatMoney(refund)}.` : '';
     const message = PLAYER_MESSAGES[to];
     if (message) {
       const [title, body] = message(booking, `${noteSuffix}${refundText}`);
-      notificationsService.notify(booking.user_id, title, body, '/bookings');
+      await notificationsService.notify(booking.user_id, title, body, '/bookings');
     }
   },
 
-  markPaid(ctx: OrgContext, bookingId: number): void {
-    bookingsRepository.markPaid(ownBooking(ctx, bookingId).id);
+  async markPaid(ctx: OrgContext, bookingId: number): Promise<void> {
+    await bookingsRepository.markPaid((await ownBooking(ctx, bookingId)).id);
   },
 };

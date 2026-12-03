@@ -23,28 +23,32 @@ export const addonPicksSchema = z
   .default([]);
 
 export const addonsRepository = {
-  listByVenue: (venueId: number, onlyActive = false): VenueAddon[] =>
-    queryAll<AddonRow>(
-      `SELECT * FROM venue_addons WHERE venue_id = ? ${onlyActive ? 'AND active = 1' : ''} ORDER BY price`,
-      venueId,
+  listByVenue: async (venueId: number, onlyActive = false): Promise<VenueAddon[]> =>
+    (
+      await queryAll<AddonRow>(
+        `SELECT * FROM venue_addons WHERE venue_id = ? ${onlyActive ? 'AND active = 1' : ''} ORDER BY price`,
+        venueId,
+      )
     ).map(toAddon),
 
-  findById: (id: number): VenueAddon | undefined => {
-    const row = queryOne<AddonRow>('SELECT * FROM venue_addons WHERE id = ?', id);
+  findById: async (id: number): Promise<VenueAddon | undefined> => {
+    const row = await queryOne<AddonRow>('SELECT * FROM venue_addons WHERE id = ?', id);
     return row && toAddon(row);
   },
 
-  create: (venueId: number, a: z.infer<typeof addonSchema>): number =>
-    execute(
-      'INSERT INTO venue_addons(venue_id, name, price, active) VALUES (?,?,?,?)',
-      venueId,
-      a.name,
-      a.price,
-      a.active ? 1 : 0,
+  create: async (venueId: number, a: z.infer<typeof addonSchema>): Promise<number> =>
+    (
+      await execute(
+        'INSERT INTO venue_addons(venue_id, name, price, active) VALUES (?,?,?,?)',
+        venueId,
+        a.name,
+        a.price,
+        a.active ? 1 : 0,
+      )
     ).lastId,
 
-  update(id: number, a: z.infer<typeof addonSchema>): void {
-    execute(
+  async update(id: number, a: z.infer<typeof addonSchema>): Promise<void> {
+    await execute(
       'UPDATE venue_addons SET name = ?, price = ?, active = ? WHERE id = ?',
       a.name,
       a.price,
@@ -55,10 +59,13 @@ export const addonsRepository = {
 };
 
 /** Tính tiền dịch vụ bán thêm cho 1 buổi; chức năng tắt → 0 */
-export function priceAddons(venueId: number, picks: AddonPick[]): { total: number; summary: string } {
+export async function priceAddons(
+  venueId: number,
+  picks: AddonPick[],
+): Promise<{ total: number; summary: string }> {
   const chosen = picks.filter((p) => p.qty > 0);
   if (!chosen.length || !isEnabled('upsell')) return { total: 0, summary: '' };
-  const available = new Map(addonsRepository.listByVenue(venueId, true).map((a) => [a.id, a]));
+  const available = new Map((await addonsRepository.listByVenue(venueId, true)).map((a) => [a.id, a]));
   let total = 0;
   const parts: string[] = [];
   for (const pick of chosen) {
@@ -74,20 +81,20 @@ export function priceAddons(venueId: number, picks: AddonPick[]): { total: numbe
 export const ownerAddonsRouter = Router();
 ownerAddonsRouter.use(['/venues/:id/addons', '/addons'], requireFeature('upsell'));
 
-ownerAddonsRouter.get('/venues/:id/addons', requirePerm('addons'), (req, res) => {
-  const venue = ownVenue(currentOrg(req), parse(idSchema, req.params.id));
-  res.json(addonsRepository.listByVenue(venue.id));
+ownerAddonsRouter.get('/venues/:id/addons', requirePerm('addons'), async (req, res) => {
+  const venue = await ownVenue(currentOrg(req), parse(idSchema, req.params.id));
+  res.json(await addonsRepository.listByVenue(venue.id));
 });
 
-ownerAddonsRouter.post('/venues/:id/addons', requirePerm('addons'), (req, res) => {
-  const venue = ownVenue(currentOrg(req), parse(idSchema, req.params.id));
-  res.json({ id: addonsRepository.create(venue.id, parse(addonSchema, req.body)) });
+ownerAddonsRouter.post('/venues/:id/addons', requirePerm('addons'), async (req, res) => {
+  const venue = await ownVenue(currentOrg(req), parse(idSchema, req.params.id));
+  res.json({ id: await addonsRepository.create(venue.id, parse(addonSchema, req.body)) });
 });
 
-ownerAddonsRouter.put('/addons/:id', requirePerm('addons'), (req, res) => {
-  const addon = addonsRepository.findById(parse(idSchema, req.params.id));
+ownerAddonsRouter.put('/addons/:id', requirePerm('addons'), async (req, res) => {
+  const addon = await addonsRepository.findById(parse(idSchema, req.params.id));
   if (!addon) return notFound('Không tìm thấy dịch vụ');
-  ownVenue(currentOrg(req), addon.venue_id);
-  addonsRepository.update(addon.id, parse(addonSchema, req.body));
+  await ownVenue(currentOrg(req), addon.venue_id);
+  await addonsRepository.update(addon.id, parse(addonSchema, req.body));
   res.json({ ok: true });
 });

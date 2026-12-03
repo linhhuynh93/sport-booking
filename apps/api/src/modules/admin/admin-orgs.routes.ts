@@ -12,8 +12,8 @@ import { effectivePlan } from '../billing/billing.catalog.js';
 
 export const adminOrgsRouter = Router();
 
-adminOrgsRouter.get('/orgs', (_req, res) => {
-  const rows = queryAll<AdminOrg>(
+adminOrgsRouter.get('/orgs', async (_req, res) => {
+  const rows = await queryAll<AdminOrg>(
     `SELECT o.*,
          (SELECT COUNT(*) FROM venues v WHERE v.organization_id = o.id) AS venue_count,
          (SELECT COUNT(*) FROM organization_members m WHERE m.organization_id = o.id) AS member_count,
@@ -31,17 +31,17 @@ adminOrgsRouter.get('/orgs', (_req, res) => {
   res.json(rows.map((o) => ({ ...o, plan: effectivePlan(o) })));
 });
 
-adminOrgsRouter.post('/orgs/:id/status', (req, res) => {
-  const org = organizationsRepository.findById(parse(idSchema, req.params.id));
+adminOrgsRouter.post('/orgs/:id/status', async (req, res) => {
+  const org = await organizationsRepository.findById(parse(idSchema, req.params.id));
   if (!org) return notFound('Không tìm thấy tổ chức');
   const { status, reason } = parse(orgStatusSchema, req.body);
-  organizationsRepository.setStatus(org.id, status);
+  await organizationsRepository.setStatus(org.id, status);
   const [title, body] =
     status === 'active'
       ? ['✅ Tổ chức đã được mở lại', `${org.name} hoạt động bình thường trở lại.`]
       : ['⛔ Tổ chức bị tạm khoá', `${org.name} bị tạm khoá. ${reason ?? ''}`];
-  for (const userId of organizationsRepository.memberIds(org.id, ['owner', 'manager'])) {
-    notificationsService.notify(userId, title, body, '/owner');
+  for (const userId of await organizationsRepository.memberIds(org.id, ['owner', 'manager'])) {
+    await notificationsService.notify(userId, title, body, '/owner');
   }
   res.json({ ok: true });
 });

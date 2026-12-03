@@ -56,16 +56,16 @@ export const orgStatusSchema = z.object({
   reason: optional(textSchema(200)),
 });
 
-function assertUnique(input: OrgInput, exceptId = 0): void {
-  if (organizationsRepository.slugTaken(input.slug, exceptId))
+async function assertUnique(input: OrgInput, exceptId = 0): Promise<void> {
+  if (await organizationsRepository.slugTaken(input.slug, exceptId))
     badRequest('Địa chỉ web đã có tổ chức khác dùng');
-  if (input.custom_domain && organizationsRepository.domainTaken(input.custom_domain, exceptId)) {
+  if (input.custom_domain && (await organizationsRepository.domainTaken(input.custom_domain, exceptId))) {
     badRequest('Tên miền đã được tổ chức khác đăng ký');
   }
 }
 
 export const organizationsService = {
-  detail(ctx: OrgContext): OrgDetail {
+  async detail(ctx: OrgContext): Promise<OrgDetail> {
     const { org, role } = ctx;
     return {
       ...org,
@@ -74,31 +74,31 @@ export const organizationsService = {
       role_name: ctx.roleName,
       permissions: [...ctx.permissions],
       venue_scope: ctx.venueScope,
-      ...organizationsRepository.counts(org.id),
+      ...(await organizationsRepository.counts(org.id)),
     };
   },
 
   /** Người tạo trở thành chủ (owner) của tổ chức */
-  create(user: UserRow, input: OrgInput): number {
-    assertUnique(input);
-    return transaction(() => {
-      const id = organizationsRepository.create(input);
-      organizationsRepository.addMember(id, user.id, 'owner');
+  async create(user: UserRow, input: OrgInput): Promise<number> {
+    await assertUnique(input);
+    return await transaction(async () => {
+      const id = await organizationsRepository.create(input);
+      await organizationsRepository.addMember(id, user.id, 'owner');
       return id;
     });
   },
 
-  update(org: Organization, input: OrgInput): void {
-    assertUnique(input, org.id);
+  async update(org: Organization, input: OrgInput): Promise<void> {
+    await assertUnique(input, org.id);
     const domainChanged = (input.custom_domain || null) !== org.custom_domain;
     if (input.custom_domain && domainChanged && !PLANS[effectivePlan(org)].custom_domain) {
       badRequest('Tên miền riêng chỉ có ở gói Doanh nghiệp. Nâng cấp tại mục Gói dịch vụ.');
     }
-    organizationsRepository.update(org.id, input);
+    await organizationsRepository.update(org.id, input);
     if (input.site_theme && isEnabled('site_themes'))
-      organizationsRepository.setSiteTheme(org.id, input.site_theme);
+      await organizationsRepository.setSiteTheme(org.id, input.site_theme);
     if (domainChanged) {
-      organizationsRepository.resetDomainToken(
+      await organizationsRepository.resetDomainToken(
         org.id,
         input.custom_domain ? crypto.randomBytes(12).toString('hex') : null,
       );
@@ -122,25 +122,25 @@ export const organizationsService = {
     const found = records.some((parts) => parts.join('') === check.record_value);
     if (!found)
       return { ...check, message: 'Có bản ghi TXT nhưng giá trị chưa đúng, hãy sao chép lại chính xác.' };
-    organizationsRepository.markDomainVerified(org.id);
+    await organizationsRepository.markDomainVerified(org.id);
     return { ...check, verified: true, message: 'Xác minh thành công! Website đã chạy trên tên miền riêng.' };
   },
 
-  addMember(org: Organization, input: AddMemberInput): void {
-    const user = usersRepository.findByPhone(input.phone);
+  async addMember(org: Organization, input: AddMemberInput): Promise<void> {
+    const user = await usersRepository.findByPhone(input.phone);
     if (!user) badRequest('Số điện thoại chưa có tài khoản SanGo. Hãy nhờ người đó đăng ký trước.');
-    if (organizationsRepository.roleOf(org.id, user.id)) badRequest('Người này đã là thành viên');
+    if (await organizationsRepository.roleOf(org.id, user.id)) badRequest('Người này đã là thành viên');
     const plan = PLANS[effectivePlan(org)];
     if (
       plan.max_members !== null &&
-      organizationsRepository.counts(org.id).member_count >= plan.max_members
+      (await organizationsRepository.counts(org.id)).member_count >= plan.max_members
     ) {
       badRequest(
         `Gói ${plan.name} cho tối đa ${String(plan.max_members)} thành viên. Nâng cấp tại mục Gói dịch vụ để thêm người.`,
       );
     }
-    organizationsRepository.addMember(org.id, user.id, input.role);
-    notificationsService.notify(
+    await organizationsRepository.addMember(org.id, user.id, input.role);
+    await notificationsService.notify(
       user.id,
       `👋 Bạn được thêm vào ${org.name}`,
       `Vai trò: ${ORG_ROLE_LABEL[input.role]}. Mở trang Chủ sân để bắt đầu làm việc.`,
@@ -148,36 +148,36 @@ export const organizationsService = {
     );
   },
 
-  changeRole(org: Organization, userId: number, role: OrgRole): void {
-    const current = organizationsRepository.roleOf(org.id, userId);
+  async changeRole(org: Organization, userId: number, role: OrgRole): Promise<void> {
+    const current = await organizationsRepository.roleOf(org.id, userId);
     if (!current) notFound('Không tìm thấy thành viên');
-    if (current === 'owner' && role !== 'owner') assertNotLastOwner(org.id);
-    organizationsRepository.setRole(org.id, userId, role);
+    if (current === 'owner' && role !== 'owner') await assertNotLastOwner(org.id);
+    await organizationsRepository.setRole(org.id, userId, role);
   },
 
-  removeMember(org: Organization, userId: number): void {
-    const current = organizationsRepository.roleOf(org.id, userId);
+  async removeMember(org: Organization, userId: number): Promise<void> {
+    const current = await organizationsRepository.roleOf(org.id, userId);
     if (!current) notFound('Không tìm thấy thành viên');
-    if (current === 'owner') assertNotLastOwner(org.id);
-    organizationsRepository.removeMember(org.id, userId);
+    if (current === 'owner') await assertNotLastOwner(org.id);
+    await organizationsRepository.removeMember(org.id, userId);
   },
 
   /** Gửi thông báo về 1 cụm sân tới các thành viên tổ chức có vai trò phù hợp */
-  notifyVenueTeam(
+  async notifyVenueTeam(
     venueId: number,
     roles: readonly OrgRole[],
     message: { title: string; body: string; link: string },
-  ): void {
-    const orgId = venuesRepository.findById(venueId)?.organization_id;
+  ): Promise<void> {
+    const orgId = (await venuesRepository.findById(venueId))?.organization_id;
     if (orgId == null) return;
-    for (const userId of organizationsRepository.memberIds(orgId, roles)) {
-      notificationsService.notify(userId, message.title, message.body, message.link);
+    for (const userId of await organizationsRepository.memberIds(orgId, roles)) {
+      await notificationsService.notify(userId, message.title, message.body, message.link);
     }
   },
 };
 
-function assertNotLastOwner(orgId: number): void {
-  if (organizationsRepository.countRole(orgId, 'owner') <= 1) {
+async function assertNotLastOwner(orgId: number): Promise<void> {
+  if ((await organizationsRepository.countRole(orgId, 'owner')) <= 1) {
     badRequest('Tổ chức cần ít nhất 1 chủ. Hãy chuyển quyền chủ cho người khác trước.');
   }
 }

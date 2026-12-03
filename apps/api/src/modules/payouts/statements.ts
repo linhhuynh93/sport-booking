@@ -20,15 +20,15 @@ export const previousMonth = (): string => addDays(`${currentMonth()}-01`, -1).s
 
 export const statementsService = {
   /** Chốt kỳ: tạo bảng đối soát cho các tổ chức chưa có (idempotent) */
-  close(month: string): number {
+  async close(month: string): Promise<number> {
     if (month >= currentMonth()) badRequest('Chỉ chốt được tháng đã kết thúc');
-    const rows = adminStatsService.payouts(month).rows;
+    const rows = (await adminStatsService.payouts(month)).rows;
     let created = 0;
-    transaction(() => {
+    await transaction(async () => {
       for (const r of rows) {
-        const result = execute(
-          `INSERT OR IGNORE INTO payout_statements(organization_id, month, bookings, gmv, collected, commission,
-            service_fee, payout) VALUES (?,?,?,?,?,?,?,?)`,
+        const result = await execute(
+          `INSERT INTO payout_statements(organization_id, month, bookings, gmv, collected, commission,
+            service_fee, payout) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
           r.id,
           month,
           r.bookings,
@@ -40,8 +40,8 @@ export const statementsService = {
         );
         created += result.changes;
         if (result.changes) {
-          for (const userId of organizationsRepository.memberIds(r.id, ['owner'])) {
-            notificationsService.notify(
+          for (const userId of await organizationsRepository.memberIds(r.id, ['owner'])) {
+            await notificationsService.notify(
               userId,
               `📑 Đã chốt đối soát tháng ${month}`,
               r.payout >= 0
@@ -56,13 +56,14 @@ export const statementsService = {
     return created;
   },
 
-  markPaid(id: number): void {
+  async markPaid(id: number): Promise<void> {
     const s =
-      queryOne<PayoutStatement>(`${LIST_SQL} WHERE s.id = ?`, id) ?? notFound('Không tìm thấy bảng đối soát');
+      (await queryOne<PayoutStatement>(`${LIST_SQL} WHERE s.id = ?`, id)) ??
+      notFound('Không tìm thấy bảng đối soát');
     if (s.status === 'paid') badRequest('Bảng đối soát đã được thanh toán');
-    execute("UPDATE payout_statements SET status = 'paid', paid_at = datetime('now') WHERE id = ?", id);
-    for (const userId of organizationsRepository.memberIds(s.organization_id, ['owner'])) {
-      notificationsService.notify(
+    await execute("UPDATE payout_statements SET status = 'paid', paid_at = datetime('now') WHERE id = ?", id);
+    for (const userId of await organizationsRepository.memberIds(s.organization_id, ['owner'])) {
+      await notificationsService.notify(
         userId,
         `💸 Đã hoàn tất đối soát tháng ${s.month}`,
         `Số tiền ${formatMoney(Math.abs(s.payout))} đã được ghi nhận.`,
@@ -73,37 +74,37 @@ export const statementsService = {
 };
 
 /** Job: từ ngày 1 hằng tháng tự chốt tháng trước (khi chức năng đang bật) */
-export function runAutoPayouts(): void {
+export async function runAutoPayouts(): Promise<void> {
   if (!isEnabled('auto_payouts')) return;
   const month = previousMonth();
-  const done = queryOne('SELECT 1 FROM payout_statements WHERE month = ?', month);
-  if (!done && todayVN() >= `${currentMonth()}-01`) statementsService.close(month);
+  const done = await queryOne('SELECT 1 FROM payout_statements WHERE month = ?', month);
+  if (!done && todayVN() >= `${currentMonth()}-01`) await statementsService.close(month);
 }
 
 export const adminStatementsRouter = Router();
 adminStatementsRouter.use('/payout-statements', requireFeature('auto_payouts'));
 
-adminStatementsRouter.get('/payout-statements', (req, res) => {
+adminStatementsRouter.get('/payout-statements', async (req, res) => {
   const month = parse(optional(monthSchema), req.query.month) ?? previousMonth();
-  res.json(queryAll<PayoutStatement>(`${LIST_SQL} WHERE s.month = ? ORDER BY s.payout DESC`, month));
+  res.json(await queryAll<PayoutStatement>(`${LIST_SQL} WHERE s.month = ? ORDER BY s.payout DESC`, month));
 });
 
-adminStatementsRouter.post('/payout-statements/close', (req, res) => {
+adminStatementsRouter.post('/payout-statements/close', async (req, res) => {
   const { month } = parse(z.object({ month: monthSchema }), req.body);
-  res.json({ ok: true, created: statementsService.close(month) });
+  res.json({ ok: true, created: await statementsService.close(month) });
 });
 
-adminStatementsRouter.post('/payout-statements/:id/paid', (req, res) => {
-  statementsService.markPaid(parse(idSchema, req.params.id));
+adminStatementsRouter.post('/payout-statements/:id/paid', async (req, res) => {
+  await statementsService.markPaid(parse(idSchema, req.params.id));
   res.json({ ok: true });
 });
 
 export const ownerStatementsRouter = Router();
 ownerStatementsRouter.use('/payout-statements', requireFeature('auto_payouts'), requirePerm('payouts'));
 
-ownerStatementsRouter.get('/payout-statements', (req, res) => {
+ownerStatementsRouter.get('/payout-statements', async (req, res) => {
   res.json(
-    queryAll<PayoutStatement>(
+    await queryAll<PayoutStatement>(
       `${LIST_SQL} WHERE s.organization_id = ? ORDER BY s.month DESC LIMIT 24`,
       currentOrg(req).org.id,
     ),

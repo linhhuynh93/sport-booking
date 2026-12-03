@@ -5,11 +5,11 @@ import { notificationsService } from './notifications.service.js';
 export const notificationsRouter = Router();
 notificationsRouter.use(requireAuth());
 
-notificationsRouter.get('/', (req, res) => {
-  res.json(notificationsService.list(currentUser(req).id));
+notificationsRouter.get('/', async (req, res) => {
+  res.json(await notificationsService.list(currentUser(req).id));
 });
 
-notificationsRouter.post('/read-all', (req, res) => {
-  notificationsService.markAllRead(currentUser(req).id);
+notificationsRouter.post('/read-all', async (req, res) => {
+  await notificationsService.markAllRead(currentUser(req).id);
   res.json({ ok: true });
 });

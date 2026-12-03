@@ -14,51 +14,51 @@ const venueQuery = z.object({ venue_id: optional(idSchema) });
 
 export const ownerInsightsRouter = Router();
 
-ownerInsightsRouter.get('/stats', requirePerm('stats'), (req, res) => {
+ownerInsightsRouter.get('/stats', requirePerm('stats'), async (req, res) => {
   const { venue_id } = parse(venueQuery, req.query);
-  res.json(ownerStatsService.dashboard(orgVenueIds(currentOrg(req), venue_id)));
+  res.json(await ownerStatsService.dashboard(await orgVenueIds(currentOrg(req), venue_id)));
 });
 
-ownerInsightsRouter.get('/customers', requirePerm('customers'), (req, res) => {
+ownerInsightsRouter.get('/customers', requirePerm('customers'), async (req, res) => {
   const { venue_id } = parse(venueQuery, req.query);
-  res.json(ownerStatsService.customers(orgVenueIds(currentOrg(req), venue_id)));
+  res.json(await ownerStatsService.customers(await orgVenueIds(currentOrg(req), venue_id)));
 });
 
-ownerInsightsRouter.get('/payouts', requirePerm('payouts'), (req, res) => {
+ownerInsightsRouter.get('/payouts', requirePerm('payouts'), async (req, res) => {
   const month = parse(optional(monthSchema), req.query.month) ?? currentMonth();
-  res.json(ownerStatsService.payout(currentOrg(req).org.id, month));
+  res.json(await ownerStatsService.payout(currentOrg(req).org.id, month));
 });
 
 // ----- đánh giá -----
-ownerInsightsRouter.get('/reviews', requirePerm('reviews'), (req, res) => {
-  res.json(reviewsRepository.listByVenues(orgVenueIds(currentOrg(req))));
+ownerInsightsRouter.get('/reviews', requirePerm('reviews'), async (req, res) => {
+  res.json(await reviewsRepository.listByVenues(await orgVenueIds(currentOrg(req))));
 });
 
-ownerInsightsRouter.post('/reviews/:id/reply', requirePerm('reviews'), (req, res) => {
-  const review = reviewsRepository.findById(parse(idSchema, req.params.id));
+ownerInsightsRouter.post('/reviews/:id/reply', requirePerm('reviews'), async (req, res) => {
+  const review = await reviewsRepository.findById(parse(idSchema, req.params.id));
   if (!review) return notFound();
-  ownVenue(currentOrg(req), review.venue_id);
+  await ownVenue(currentOrg(req), review.venue_id);
   const { reply } = parse(z.object({ reply: textSchema(1000) }), req.body);
-  reviewsRepository.setReply(review.id, reply || null);
+  await reviewsRepository.setReply(review.id, reply || null);
   res.json({ ok: true });
 });
 
 // ----- voucher riêng của sân -----
-ownerInsightsRouter.get('/vouchers', requirePerm('vouchers'), (req, res) => {
-  res.json(vouchersRepository.listByVenues(orgVenueIds(currentOrg(req))));
+ownerInsightsRouter.get('/vouchers', requirePerm('vouchers'), async (req, res) => {
+  res.json(await vouchersRepository.listByVenues(await orgVenueIds(currentOrg(req))));
 });
 
-ownerInsightsRouter.post('/vouchers', requirePerm('vouchers'), (req, res) => {
+ownerInsightsRouter.post('/vouchers', requirePerm('vouchers'), async (req, res) => {
   const { venue_id } = parse(z.object({ venue_id: idSchema }), req.body);
-  const venue = ownVenue(currentOrg(req), venue_id);
-  vouchersService.create(venue.id, req.body);
+  const venue = await ownVenue(currentOrg(req), venue_id);
+  await vouchersService.create(venue.id, req.body);
   res.json({ ok: true });
 });
 
-ownerInsightsRouter.put('/vouchers/:id', requirePerm('vouchers'), (req, res) => {
-  const voucher = vouchersRepository.findById(parse(idSchema, req.params.id));
+ownerInsightsRouter.put('/vouchers/:id', requirePerm('vouchers'), async (req, res) => {
+  const voucher = await vouchersRepository.findById(parse(idSchema, req.params.id));
   if (voucher?.venue_id == null) return notFound();
-  ownVenue(currentOrg(req), voucher.venue_id);
-  vouchersRepository.setActive(voucher.id, parse(z.object({ active: z.boolean() }), req.body).active);
+  await ownVenue(currentOrg(req), voucher.venue_id);
+  await vouchersRepository.setActive(voucher.id, parse(z.object({ active: z.boolean() }), req.body).active);
   res.json({ ok: true });
 });

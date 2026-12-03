@@ -66,37 +66,40 @@ const NEW_BOOKING_COLUMNS: (keyof NewBooking)[] = [
 ];
 
 export const bookingsRepository = {
-  findById: (id: number): Booking | undefined => queryOne<Booking>('SELECT * FROM bookings WHERE id = ?', id),
+  findById: async (id: number): Promise<Booking | undefined> =>
+    await queryOne<Booking>('SELECT * FROM bookings WHERE id = ?', id),
 
-  findView: (where: string, ...params: SqlParam[]): BookingView[] =>
-    queryAll<BookingView>(`${BOOKING_VIEW_SQL} WHERE ${where}`, ...params),
+  findView: async (where: string, ...params: SqlParam[]): Promise<BookingView[]> =>
+    await queryAll<BookingView>(`${BOOKING_VIEW_SQL} WHERE ${where}`, ...params),
 
-  listByUser: (userId: number): BookingView[] =>
-    queryAll<BookingView>(
+  listByUser: async (userId: number): Promise<BookingView[]> =>
+    await queryAll<BookingView>(
       `${BOOKING_VIEW_SQL} WHERE b.user_id = ? ORDER BY b.date DESC, b.start_hour DESC LIMIT 200`,
       userId,
     ),
 
-  bookedSlots: (venueId: number, date: string): BookedSlot[] =>
-    queryAll<BookedSlot>(
+  bookedSlots: async (venueId: number, date: string): Promise<BookedSlot[]> =>
+    await queryAll<BookedSlot>(
       `SELECT court_id, start_hour, end_hour FROM bookings WHERE venue_id = ? AND date = ? AND status != 'cancelled'`,
       venueId,
       date,
     ),
 
-  insert(booking: NewBooking): number {
+  async insert(booking: NewBooking): Promise<number> {
     const placeholders = NEW_BOOKING_COLUMNS.map(() => '?').join(',');
-    return execute(
-      `INSERT INTO bookings(${NEW_BOOKING_COLUMNS.join(',')}) VALUES (${placeholders})`,
-      ...NEW_BOOKING_COLUMNS.map((col) => booking[col]),
+    return (
+      await execute(
+        `INSERT INTO bookings(${NEW_BOOKING_COLUMNS.join(',')}) VALUES (${placeholders})`,
+        ...NEW_BOOKING_COLUMNS.map((col) => booking[col]),
+      )
     ).lastId;
   },
 
-  updateStatus(
+  async updateStatus(
     id: number,
     changes: { status: BookingStatus; paymentStatus: PaymentStatus; refund: number; noteSuffix?: string },
-  ): void {
-    execute(
+  ): Promise<void> {
+    await execute(
       `UPDATE bookings SET status = ?, payment_status = ?, refund_amount = ?,
        commission = CASE WHEN ? = 'cancelled' THEN 0 ELSE commission END,
        note = note || ?, updated_at = datetime('now') WHERE id = ?`,
@@ -109,14 +112,17 @@ export const bookingsRepository = {
     );
   },
 
-  markPaid(id: number): void {
-    execute(`UPDATE bookings SET payment_status = 'paid', updated_at = datetime('now') WHERE id = ?`, id);
+  async markPaid(id: number): Promise<void> {
+    await execute(
+      `UPDATE bookings SET payment_status = 'paid', updated_at = datetime('now') WHERE id = ?`,
+      id,
+    );
   },
 
-  generateCode(): string {
+  async generateCode(): Promise<string> {
     for (;;) {
       const code = `SG${crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 6)}`;
-      if (!exists('SELECT 1 FROM bookings WHERE code = ?', code)) return code;
+      if (!(await exists('SELECT 1 FROM bookings WHERE code = ?', code))) return code;
     }
   },
 };

@@ -28,16 +28,13 @@ RUN npm run build \
 # ---------- 3a. API ----------
 FROM node:${NODE_VERSION}-alpine AS api
 ENV NODE_ENV=production \
-    PORT=4000 \
-    DB_FILE=/data/sango.db
+    PORT=4000
 WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json ./
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/packages/shared ./packages/shared
 COPY --from=build --chown=node:node /app/apps/api/package.json ./apps/api/
 COPY --from=build --chown=node:node /app/apps/api/dist ./apps/api/dist
-RUN mkdir -p /data && chown node:node /data
-VOLUME ["/data"]
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \

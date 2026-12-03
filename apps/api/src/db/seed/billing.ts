@@ -15,27 +15,31 @@ interface SeedInvoice {
   ago: number;
 }
 
-export function seedBilling(orgIds: number[], today: string): void {
+export async function seedBilling(orgIds: number[], today: string): Promise<void> {
   const [thanhcong = 0, daiduong = 0, binhminh = 0] = orgIds;
-  const firstVenue = (orgId: number): number =>
-    queryAll<{ id: number }>('SELECT id FROM venues WHERE organization_id = ? ORDER BY id LIMIT 1', orgId)[0]
-      ?.id ?? 0;
+  const firstVenue = async (orgId: number): Promise<number> =>
+    (
+      await queryAll<{ id: number }>(
+        'SELECT id FROM venues WHERE organization_id = ? ORDER BY id LIMIT 1',
+        orgId,
+      )
+    )[0]?.id ?? 0;
 
   // Thành Công: Doanh nghiệp, Đại Dương: Pro, Bình Minh: Miễn phí
-  execute(
+  await execute(
     `UPDATE organizations SET plan = 'business', plan_expires_at = ? WHERE id = ?`,
     addDays(today, 48),
     thanhcong,
   );
-  execute(
+  await execute(
     `UPDATE organizations SET plan = 'pro', plan_expires_at = ? WHERE id = ?`,
     addDays(today, 29),
     daiduong,
   );
 
-  const featured: [number, number] = [firstVenue(daiduong), firstVenue(thanhcong)];
-  execute('UPDATE venues SET featured_until = ? WHERE id = ?', addDays(today, 5), featured[0]);
-  execute('UPDATE venues SET featured_until = ? WHERE id = ?', addDays(today, 22), featured[1]);
+  const featured: [number, number] = [await firstVenue(daiduong), await firstVenue(thanhcong)];
+  await execute('UPDATE venues SET featured_until = ? WHERE id = ?', addDays(today, 5), featured[0]);
+  await execute('UPDATE venues SET featured_until = ? WHERE id = ?', addDays(today, 22), featured[1]);
 
   const invoices: SeedInvoice[] = [
     {
@@ -94,9 +98,9 @@ export function seedBilling(orgIds: number[], today: string): void {
       ago: 0,
     },
   ];
-  invoices.forEach((inv, i) => {
+  for (const [i, inv] of invoices.entries()) {
     const created = `${addDays(today, -inv.ago)} 09:${String(10 + i)}:00`;
-    execute(
+    await execute(
       `INSERT INTO invoices(code, organization_id, kind, item, description, venue_id, days, amount, status, created_at, paid_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
       `HD${String(100001 + i)}`,
@@ -111,8 +115,8 @@ export function seedBilling(orgIds: number[], today: string): void {
       created,
       inv.status === 'paid' ? created : null,
     );
-  });
+  }
 
   // phí tiện ích 2.000đ cho đơn online mẫu
-  execute(`UPDATE bookings SET service_fee = 2000 WHERE source = 'online'`);
+  await execute(`UPDATE bookings SET service_fee = 2000 WHERE source = 'online'`);
 }

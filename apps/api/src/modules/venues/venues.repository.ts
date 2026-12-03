@@ -9,54 +9,63 @@ export function toVenue(row: VenueRow): Venue {
 }
 
 export const venuesRepository = {
-  findById: (id: number): VenueRow | undefined => queryOne<VenueRow>('SELECT * FROM venues WHERE id = ?', id),
+  findById: async (id: number): Promise<VenueRow | undefined> =>
+    await queryOne<VenueRow>('SELECT * FROM venues WHERE id = ?', id),
 
   /** Cụm sân đang nhận khách: cụm đã duyệt và tổ chức không bị khoá */
-  listActive: (): VenueRow[] =>
-    queryAll<VenueRow>(
+  listActive: async (): Promise<VenueRow[]> =>
+    await queryAll<VenueRow>(
       `SELECT v.* FROM venues v LEFT JOIN organizations o ON o.id = v.organization_id
        WHERE v.status = 'active' AND COALESCE(o.status, 'active') = 'active'`,
     ),
 
-  isOpen: (venue: VenueRow): boolean =>
+  isOpen: async (venue: VenueRow): Promise<boolean> =>
     venue.status === 'active' &&
-    queryOne<{ status: string }>('SELECT status FROM organizations WHERE id = ?', venue.organization_id)
-      ?.status === 'active',
+    (
+      await queryOne<{ status: string }>(
+        'SELECT status FROM organizations WHERE id = ?',
+        venue.organization_id,
+      )
+    )?.status === 'active',
 
-  listActiveByOrg: (orgId: number): VenueRow[] =>
-    queryAll<VenueRow>(`SELECT * FROM venues WHERE organization_id = ? AND status = 'active'`, orgId),
+  listActiveByOrg: async (orgId: number): Promise<VenueRow[]> =>
+    await queryAll<VenueRow>(`SELECT * FROM venues WHERE organization_id = ? AND status = 'active'`, orgId),
 
-  listByOrg: (orgId: number): VenueRow[] =>
-    queryAll<VenueRow>('SELECT * FROM venues WHERE organization_id = ? ORDER BY id', orgId),
+  listByOrg: async (orgId: number): Promise<VenueRow[]> =>
+    await queryAll<VenueRow>('SELECT * FROM venues WHERE organization_id = ? ORDER BY id', orgId),
 
-  idsByOrg: (orgId: number): number[] =>
-    queryAll<{ id: number }>('SELECT id FROM venues WHERE organization_id = ?', orgId).map((v) => v.id),
+  idsByOrg: async (orgId: number): Promise<number[]> =>
+    (await queryAll<{ id: number }>('SELECT id FROM venues WHERE organization_id = ?', orgId)).map(
+      (v) => v.id,
+    ),
 
-  ownerName: (ownerId: number): string | undefined =>
-    queryOne<{ name: string }>('SELECT name FROM users WHERE id = ?', ownerId)?.name,
+  ownerName: async (ownerId: number): Promise<string | undefined> =>
+    (await queryOne<{ name: string }>('SELECT name FROM users WHERE id = ?', ownerId))?.name,
 
-  rating(venueId: number): { avg: number | null; n: number } {
+  async rating(venueId: number): Promise<{ avg: number | null; n: number }> {
     return (
-      queryOne<{ avg: number | null; n: number }>(
+      (await queryOne<{ avg: number | null; n: number }>(
         'SELECT ROUND(AVG(rating), 1) AS avg, COUNT(*) AS n FROM reviews WHERE venue_id = ? AND hidden = 0',
         venueId,
-      ) ?? { avg: null, n: 0 }
+      )) ?? { avg: null, n: 0 }
     );
   },
 
   /** creatorId: người tạo (lưu vào owner_id để tương thích ngược) */
-  create: (orgId: number, creatorId: number, v: VenueInput): number =>
-    execute(
-      `INSERT INTO venues(organization_id, owner_id, name, address, district, lat, lng, description, amenities,
+  create: async (orgId: number, creatorId: number, v: VenueInput): Promise<number> =>
+    (
+      await execute(
+        `INSERT INTO venues(organization_id, owner_id, name, address, district, lat, lng, description, amenities,
         open_hour, close_hour, peak_start, peak_end, phone, bank_info, auto_confirm, status)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'pending')`,
-      orgId,
-      creatorId,
-      ...venueValues(v),
+        orgId,
+        creatorId,
+        ...venueValues(v),
+      )
     ).lastId,
 
-  update(id: number, v: VenueInput): void {
-    execute(
+  async update(id: number, v: VenueInput): Promise<void> {
+    await execute(
       `UPDATE venues SET name=?, address=?, district=?, lat=?, lng=?, description=?, amenities=?, open_hour=?,
         close_hour=?, peak_start=?, peak_end=?, phone=?, bank_info=?, auto_confirm=? WHERE id = ?`,
       ...venueValues(v),
@@ -64,8 +73,8 @@ export const venuesRepository = {
     );
   },
 
-  setStatus(id: number, status: VenueStatus): void {
-    execute('UPDATE venues SET status = ? WHERE id = ?', status, id);
+  async setStatus(id: number, status: VenueStatus): Promise<void> {
+    await execute('UPDATE venues SET status = ? WHERE id = ?', status, id);
   },
 };
 
@@ -89,31 +98,34 @@ function venueValues(v: VenueInput): (string | number | null)[] {
 }
 
 export const courtsRepository = {
-  findById: (id: number): Court | undefined => queryOne<Court>('SELECT * FROM courts WHERE id = ?', id),
+  findById: async (id: number): Promise<Court | undefined> =>
+    await queryOne<Court>('SELECT * FROM courts WHERE id = ?', id),
 
-  listActive: (): Court[] => queryAll<Court>('SELECT * FROM courts WHERE active = 1'),
+  listActive: async (): Promise<Court[]> => await queryAll<Court>('SELECT * FROM courts WHERE active = 1'),
 
-  listByVenue: (venueId: number, onlyActive = false): Court[] =>
-    queryAll<Court>(
+  listByVenue: async (venueId: number, onlyActive = false): Promise<Court[]> =>
+    await queryAll<Court>(
       `SELECT * FROM courts WHERE venue_id = ? ${onlyActive ? 'AND active = 1' : ''} ORDER BY active DESC, sport, name`,
       venueId,
     ),
 
-  create: (venueId: number, c: Omit<Court, 'id' | 'venue_id'>): number =>
-    execute(
-      'INSERT INTO courts(venue_id, name, sport, surface, price, peak_price, weekend_price, active) VALUES (?,?,?,?,?,?,?,?)',
-      venueId,
-      c.name,
-      c.sport,
-      c.surface,
-      c.price,
-      c.peak_price,
-      c.weekend_price,
-      c.active,
+  create: async (venueId: number, c: Omit<Court, 'id' | 'venue_id'>): Promise<number> =>
+    (
+      await execute(
+        'INSERT INTO courts(venue_id, name, sport, surface, price, peak_price, weekend_price, active) VALUES (?,?,?,?,?,?,?,?)',
+        venueId,
+        c.name,
+        c.sport,
+        c.surface,
+        c.price,
+        c.peak_price,
+        c.weekend_price,
+        c.active,
+      )
     ).lastId,
 
-  update(id: number, c: Omit<Court, 'id' | 'venue_id'>): void {
-    execute(
+  async update(id: number, c: Omit<Court, 'id' | 'venue_id'>): Promise<void> {
+    await execute(
       'UPDATE courts SET name=?, sport=?, surface=?, price=?, peak_price=?, weekend_price=?, active=? WHERE id = ?',
       c.name,
       c.sport,

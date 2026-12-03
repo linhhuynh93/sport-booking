@@ -6,29 +6,29 @@ import { execute, queryAll, queryOne, transaction } from '../connection.js';
 import { hashPassword } from '../../lib/password.js';
 import { addDays, todayVN } from '../../lib/time.js';
 
-const count = (table: string): number =>
-  queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`)?.n ?? 0;
-const userId = (phone: string): number | undefined =>
-  queryOne<{ id: number }>('SELECT id FROM users WHERE phone = ?', phone)?.id;
+const count = async (table: string): Promise<number> =>
+  (await queryOne<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`))?.n ?? 0;
+const userId = async (phone: string): Promise<number | undefined> =>
+  (await queryOne<{ id: number }>('SELECT id FROM users WHERE phone = ?', phone))?.id;
 
-export function seedGrowthIfEmpty(): void {
-  if (count('users') === 0) return;
-  transaction(() => {
+export async function seedGrowthIfEmpty(): Promise<void> {
+  if ((await count('users')) === 0) return;
+  await transaction(async () => {
     const today = todayVN();
-    seedAddons();
-    seedAffiliate();
-    seedTournaments(today);
-    seedCoaches(today);
-    seedCorporate();
-    seedPlus(today);
-    seedAccess();
+    await seedAddons();
+    await seedAffiliate();
+    await seedTournaments(today);
+    await seedCoaches(today);
+    await seedCorporate();
+    await seedPlus(today);
+    await seedAccess();
   });
 }
 
-function seedAddons(): void {
-  if (count('venue_addons')) return;
-  const venues = queryAll<{ id: number; sports: string }>(
-    `SELECT v.id, GROUP_CONCAT(DISTINCT c.sport) AS sports FROM venues v JOIN courts c ON c.venue_id = v.id
+async function seedAddons(): Promise<void> {
+  if (await count('venue_addons')) return;
+  const venues = await queryAll<{ id: number; sports: string }>(
+    `SELECT v.id, string_agg(DISTINCT c.sport, ',') AS sports FROM venues v JOIN courts c ON c.venue_id = v.id
      WHERE v.status = 'active' GROUP BY v.id`,
   );
   const bySport: Record<string, [string, number][]> = {
@@ -58,13 +58,13 @@ function seedAddons(): void {
     ];
     for (const sport of v.sports.split(',')) items.unshift(...(bySport[sport] ?? []));
     for (const [name, price] of items.slice(0, 5)) {
-      execute('INSERT INTO venue_addons(venue_id, name, price) VALUES (?,?,?)', v.id, name, price);
+      await execute('INSERT INTO venue_addons(venue_id, name, price) VALUES (?,?,?)', v.id, name, price);
     }
   }
 }
 
-function seedAffiliate(): void {
-  if (count('affiliate_products')) return;
+async function seedAffiliate(): Promise<void> {
+  if (await count('affiliate_products')) return;
   const items: [string | null, string, string, number, string][] = [
     ['badminton', 'Vợt cầu lông carbon 4U', 'Shopee', 890_000, 'https://example.com/shopee/vot-cau-long'],
     [
@@ -86,8 +86,8 @@ function seedAffiliate(): void {
     ],
     [null, 'Băng gối thể thao co giãn', 'Lazada', 145_000, 'https://example.com/lazada/bang-goi'],
   ];
-  items.forEach(([sport, name, merchant, price, url], i) => {
-    execute(
+  for (const [i, [sport, name, merchant, price, url]] of items.entries()) {
+    await execute(
       'INSERT INTO affiliate_products(sport, name, merchant, price, url, commission_rate, clicks) VALUES (?,?,?,?,?,?,?)',
       sport,
       name,
@@ -97,38 +97,40 @@ function seedAffiliate(): void {
       merchant === 'Tiki' ? 6 : 4,
       [214, 87, 160, 132, 41, 95, 58][i] ?? 0,
     );
-  });
+  }
 }
 
-function seedTournaments(today: string): void {
-  if (count('tournaments')) return;
-  const venues = queryAll<{ id: number; organization_id: number; sport: string }>(
+async function seedTournaments(today: string): Promise<void> {
+  if (await count('tournaments')) return;
+  const venues = await queryAll<{ id: number; organization_id: number; sport: string }>(
     `SELECT v.id, v.organization_id, MIN(c.sport) AS sport FROM venues v JOIN courts c ON c.venue_id = v.id
      WHERE v.status = 'active' AND v.organization_id IS NOT NULL GROUP BY v.id ORDER BY v.id LIMIT 3`,
   );
-  const players = queryAll<{ id: number; phone: string; name: string }>(
+  const players = await queryAll<{ id: number; phone: string; name: string }>(
     "SELECT id, phone, name FROM users WHERE role = 'player' ORDER BY id LIMIT 6",
   );
   const names = ['Giải phong trào mùa hè', 'Cúp giao hữu cuối tuần', 'Giải đôi nam nữ mở rộng'];
-  venues.forEach((v, i) => {
+  for (const [i, v] of venues.entries()) {
     const fee = [500_000, 300_000, 200_000][i] ?? 300_000;
-    const id = execute(
-      `INSERT INTO tournaments(organization_id, venue_id, name, sport, date, start_hour, end_hour, description,
+    const id = (
+      await execute(
+        `INSERT INTO tournaments(organization_id, venue_id, name, sport, date, start_hour, end_hour, description,
         entry_fee, max_teams, prize) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-      v.organization_id,
-      v.id,
-      names[i] ?? 'Giải giao hữu',
-      v.sport,
-      addDays(today, 10 + i * 7),
-      7,
-      17,
-      'Thi đấu vòng bảng buổi sáng, loại trực tiếp buổi chiều. Có nước uống và trọng tài.',
-      fee,
-      [16, 8, 12][i] ?? 8,
-      ['Cúp + 5.000.000đ', 'Cúp + 2.000.000đ', 'Huy chương + quà tặng'][i] ?? '',
+        v.organization_id,
+        v.id,
+        names[i] ?? 'Giải giao hữu',
+        v.sport,
+        addDays(today, 10 + i * 7),
+        7,
+        17,
+        'Thi đấu vòng bảng buổi sáng, loại trực tiếp buổi chiều. Có nước uống và trọng tài.',
+        fee,
+        [16, 8, 12][i] ?? 8,
+        ['Cúp + 5.000.000đ', 'Cúp + 2.000.000đ', 'Huy chương + quà tặng'][i] ?? '',
+      )
     ).lastId;
-    players.slice(0, 4 - i).forEach((p, j) => {
-      execute(
+    for (const [j, p] of players.slice(0, 4 - i).entries()) {
+      await execute(
         `INSERT INTO tournament_entries(tournament_id, user_id, team_name, phone, members, fee, commission)
          VALUES (?,?,?,?,?,?,?)`,
         id,
@@ -139,29 +141,31 @@ function seedTournaments(today: string): void {
         fee,
         Math.round(fee * 0.1),
       );
-    });
-  });
+    }
+  }
 }
 
-function seedCoaches(today: string): void {
-  if (count('coaches')) return;
-  const coachA = userId('0944444444');
-  const coachB = userId('0955555555');
-  const students = queryAll<{ id: number }>(
+async function seedCoaches(today: string): Promise<void> {
+  if (await count('coaches')) return;
+  const coachA = await userId('0944444444');
+  const coachB = await userId('0955555555');
+  const students = await queryAll<{ id: number }>(
     "SELECT id FROM users WHERE role = 'player' ORDER BY id LIMIT 6 OFFSET 2",
   );
   if (!coachA || !coachB) return;
-  const a = execute(
-    `INSERT INTO coaches(user_id, sport, district, bio, price_per_hour, experience_years, status)
+  const a = (
+    await execute(
+      `INSERT INTO coaches(user_id, sport, district, bio, price_per_hour, experience_years, status)
      VALUES (?,?,?,?,?,?,'active')`,
-    coachA,
-    'badminton',
-    'Quận 7',
-    'Cựu vận động viên cầu lông thành phố, 8 năm dạy kèm 1-1 và nhóm nhỏ. Chuyên sửa kỹ thuật cầm vợt, bộ chân.',
-    250_000,
-    8,
+      coachA,
+      'badminton',
+      'Quận 7',
+      'Cựu vận động viên cầu lông thành phố, 8 năm dạy kèm 1-1 và nhóm nhỏ. Chuyên sửa kỹ thuật cầm vợt, bộ chân.',
+      250_000,
+      8,
+    )
   ).lastId;
-  execute(
+  await execute(
     `INSERT INTO coaches(user_id, sport, district, bio, price_per_hour, experience_years, status)
      VALUES (?,?,?,?,?,?,'pending')`,
     coachB,
@@ -171,11 +175,11 @@ function seedCoaches(today: string): void {
     400_000,
     5,
   );
-  students.forEach((s, i) => {
+  for (const [i, s] of students.entries()) {
     const date = addDays(today, i - 3);
     let status = i % 2 ? 'confirmed' : 'pending';
     if (date < today) status = 'completed';
-    execute(
+    await execute(
       `INSERT INTO coach_sessions(coach_id, user_id, date, start_hour, hours, price, commission, note, status)
        VALUES (?,?,?,?,?,?,?,?,?)`,
       a,
@@ -188,22 +192,24 @@ function seedCoaches(today: string): void {
       '',
       status,
     );
-  });
+  }
 }
 
-function seedCorporate(): void {
-  if (count('corporate_accounts')) return;
-  const id = execute(
-    `INSERT INTO corporate_accounts(name, tax_code, contact_name, contact_phone, email, credit)
+async function seedCorporate(): Promise<void> {
+  if (await count('corporate_accounts')) return;
+  const id = (
+    await execute(
+      `INSERT INTO corporate_accounts(name, tax_code, contact_name, contact_phone, email, credit)
      VALUES (?,?,?,?,?,?)`,
-    'Công ty TNHH Phần mềm Sao Việt (demo)',
-    '0312345678',
-    'Phạm Thu Hà',
-    '0901234567',
-    'hr@example.com',
-    4_750_000,
+      'Công ty TNHH Phần mềm Sao Việt (demo)',
+      '0312345678',
+      'Phạm Thu Hà',
+      '0901234567',
+      'hr@example.com',
+      4_750_000,
+    )
   ).lastId;
-  execute(
+  await execute(
     'INSERT INTO corporate_topups(account_id, amount, fee, note) VALUES (?,?,?,?)',
     id,
     5_000_000,
@@ -211,40 +217,42 @@ function seedCorporate(): void {
     'Nạp quý 3',
   );
   for (const phone of ['0966666666', '0977777777']) {
-    const uid = userId(phone);
-    if (uid) execute('INSERT INTO corporate_members(account_id, user_id) VALUES (?,?)', id, uid);
+    const uid = await userId(phone);
+    if (uid) await execute('INSERT INTO corporate_members(account_id, user_id) VALUES (?,?)', id, uid);
   }
 }
 
-function seedPlus(today: string): void {
-  if (count('plus_orders')) return;
-  const uid = userId('0944444444');
+async function seedPlus(today: string): Promise<void> {
+  if (await count('plus_orders')) return;
+  const uid = await userId('0944444444');
   if (!uid) return;
-  execute(
+  await execute(
     'INSERT INTO plus_orders(code, user_id, months, amount) VALUES (?,?,?,?)',
     'PLDEMO1',
     uid,
     1,
     49_000,
   );
-  execute('UPDATE users SET plus_until = ? WHERE id = ?', addDays(today, 20), uid);
+  await execute('UPDATE users SET plus_until = ? WHERE id = ?', addDays(today, 20), uid);
 }
 
 /** Vai trò admin phụ + vai trò tuỳ chỉnh của tổ chức đầu tiên */
-function seedAccess(): void {
-  if (!count('admin_roles')) {
-    const support = execute(
-      'INSERT INTO admin_roles(name, permissions) VALUES (?,?)',
-      'Chăm sóc khách hàng',
-      JSON.stringify(['dashboard', 'users', 'bookings', 'reviews', 'venues']),
+async function seedAccess(): Promise<void> {
+  if (!(await count('admin_roles'))) {
+    const support = (
+      await execute(
+        'INSERT INTO admin_roles(name, permissions) VALUES (?,?)',
+        'Chăm sóc khách hàng',
+        JSON.stringify(['dashboard', 'users', 'bookings', 'reviews', 'venues']),
+      )
     ).lastId;
-    execute(
+    await execute(
       'INSERT INTO admin_roles(name, permissions) VALUES (?,?)',
       'Kế toán',
       JSON.stringify(['dashboard', 'revenue', 'invoices', 'payouts', 'corporate']),
     );
-    if (!userId('0908888888')) {
-      execute(
+    if (!(await userId('0908888888'))) {
+      await execute(
         "INSERT INTO users(name, phone, password_hash, role, admin_role_id) VALUES (?,?,?,'admin',?)",
         'Võ Minh CSKH',
         '0908888888',
@@ -253,29 +261,31 @@ function seedAccess(): void {
       );
     }
   }
-  if (!count('org_custom_roles')) {
-    const org = queryOne<{ id: number }>('SELECT id FROM organizations ORDER BY id LIMIT 1');
-    const staff = userId('0902222222');
+  if (!(await count('org_custom_roles'))) {
+    const org = await queryOne<{ id: number }>('SELECT id FROM organizations ORDER BY id LIMIT 1');
+    const staff = await userId('0902222222');
     if (!org) return;
-    const roleId = execute(
-      'INSERT INTO org_custom_roles(organization_id, name, permissions) VALUES (?,?,?)',
-      org.id,
-      'Thu ngân',
-      JSON.stringify(['schedule', 'bookings.view', 'bookings.walkin', 'bookings.payment', 'customers']),
+    const roleId = (
+      await execute(
+        'INSERT INTO org_custom_roles(organization_id, name, permissions) VALUES (?,?,?)',
+        org.id,
+        'Thu ngân',
+        JSON.stringify(['schedule', 'bookings.view', 'bookings.walkin', 'bookings.payment', 'customers']),
+      )
     ).lastId;
-    const venue = queryOne<{ id: number }>(
+    const venue = await queryOne<{ id: number }>(
       'SELECT id FROM venues WHERE organization_id = ? ORDER BY id LIMIT 1',
       org.id,
     );
     if (staff && venue) {
-      execute(
+      await execute(
         'UPDATE organization_members SET custom_role_id = ? WHERE organization_id = ? AND user_id = ?',
         roleId,
         org.id,
         staff,
       );
-      execute(
-        'INSERT OR IGNORE INTO member_venues(organization_id, user_id, venue_id) VALUES (?,?,?)',
+      await execute(
+        'INSERT INTO member_venues(organization_id, user_id, venue_id) VALUES (?,?,?) ON CONFLICT DO NOTHING',
         org.id,
         staff,
         venue.id,

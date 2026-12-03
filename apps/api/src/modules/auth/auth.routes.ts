@@ -22,31 +22,31 @@ const loginLimiter = rateLimit({
 
 export const authRouter = Router();
 
-authRouter.post('/auth/register', (req, res) => {
-  res.json(authService.register(parse(registerSchema, req.body)));
+authRouter.post('/auth/register', async (req, res) => {
+  res.json(await authService.register(parse(registerSchema, req.body)));
 });
 
-authRouter.post('/auth/login', loginLimiter, (req, res) => {
-  res.json(authService.login(parse(loginSchema, req.body)));
+authRouter.post('/auth/login', loginLimiter, async (req, res) => {
+  res.json(await authService.login(parse(loginSchema, req.body)));
 });
 
-authRouter.post('/auth/logout', requireAuth(), (req, res) => {
-  if (req.token) usersRepository.deleteSession(req.token);
+authRouter.post('/auth/logout', requireAuth(), async (req, res) => {
+  if (req.token) await usersRepository.deleteSession(req.token);
   res.json({ ok: true });
 });
 
-authRouter.get('/me', requireAuth(), (req, res) => {
+authRouter.get('/me', requireAuth(), async (req, res) => {
   const user = currentUser(req);
   const body: MeResponse = {
     user: toPublicUser(user),
-    unread: notificationsService.unreadCount(user.id),
-    orgs: organizationsRepository.listForUser(user.id),
-    corporate: corporateService.myAccount(user.id),
-    admin_permissions: adminPermissionsOf(user),
+    unread: await notificationsService.unreadCount(user.id),
+    orgs: await organizationsRepository.listForUser(user.id),
+    corporate: await corporateService.myAccount(user.id),
+    admin_permissions: await adminPermissionsOf(user),
   };
   res.json(body);
 });
 
-authRouter.put('/me', requireAuth(), (req, res) => {
-  res.json({ user: authService.updateProfile(currentUser(req), parse(updateProfileSchema, req.body)) });
+authRouter.put('/me', requireAuth(), async (req, res) => {
+  res.json({ user: await authService.updateProfile(currentUser(req), parse(updateProfileSchema, req.body)) });
 });

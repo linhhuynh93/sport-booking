@@ -40,12 +40,12 @@ function priceAt(court: SeedCourt, date: string, hour: number): number {
   return court.price;
 }
 
-export function seedIfEmpty(): void {
-  const count = queryOne<{ n: number }>('SELECT COUNT(*) AS n FROM users')?.n ?? 0;
+export async function seedIfEmpty(): Promise<void> {
+  const count = (await queryOne<{ n: number }>('SELECT COUNT(*) AS n FROM users'))?.n ?? 0;
   if (count > 0) return;
   console.info('Đang tạo dữ liệu mẫu...');
-  transaction(() => {
-    seedAll();
+  await transaction(async () => {
+    await seedAll();
   });
   console.info('Đã tạo dữ liệu mẫu.');
 }
@@ -61,142 +61,161 @@ interface SeedBookings {
   futureOnline: { id: number; userId: number; sport: string; total: number }[];
 }
 
-function seedAll(): void {
+async function seedAll(): Promise<void> {
   const random = createRandom(42);
   const today = todayVN();
-  const { adminId, ownerIds, players } = seedUsers();
-  const orgIds = seedOrganizations(ownerIds, players);
-  const { venueIds, courts } = seedVenues(ownerIds, orgIds, adminId);
-  const bookings = seedBookings(courts, players, random, today);
-  seedReviews(bookings.completedOnline, random, today);
-  seedMatches(bookings.futureOnline, random);
-  seedVouchers(venueIds[0] ?? null, today);
-  seedNotifications(adminId, players[0]);
-  seedBilling(orgIds, today);
-  seedAds(today);
+  const { adminId, ownerIds, players } = await seedUsers();
+  const orgIds = await seedOrganizations(ownerIds, players);
+  const { venueIds, courts } = await seedVenues(ownerIds, orgIds, adminId);
+  const bookings = await seedBookings(courts, players, random, today);
+  await seedReviews(bookings.completedOnline, random, today);
+  await seedMatches(bookings.futureOnline, random);
+  await seedVouchers(venueIds[0] ?? null, today);
+  await seedNotifications(adminId, players[0]);
+  await seedBilling(orgIds, today);
+  await seedAds(today);
 }
 
-function seedUsers(): { adminId: number; ownerIds: number[]; players: SeedPlayer[] } {
-  const insertUser = (name: string, phone: string, password: string, role: string): number =>
-    execute(
-      'INSERT INTO users(name, phone, password_hash, role) VALUES (?,?,?,?)',
-      name,
-      phone,
-      hashPassword(password),
-      role,
+async function seedUsers(): Promise<{ adminId: number; ownerIds: number[]; players: SeedPlayer[] }> {
+  const insertUser = async (name: string, phone: string, password: string, role: string): Promise<number> =>
+    (
+      await execute(
+        'INSERT INTO users(name, phone, password_hash, role) VALUES (?,?,?,?)',
+        name,
+        phone,
+        hashPassword(password),
+        role,
+      )
     ).lastId;
 
-  const adminId = insertUser('Quản trị SanGo', '0900000000', 'admin123', 'admin');
+  const adminId = await insertUser('Quản trị SanGo', '0900000000', 'admin123', 'admin');
   const ownerIds = [
-    insertUser('Nguyễn Văn Thành', '0911111111', 'owner123', 'owner'),
-    insertUser('Trần Thị Mai', '0922222222', 'owner123', 'owner'),
-    insertUser('Lê Quốc Nam', '0933333333', 'owner123', 'owner'),
+    await insertUser('Nguyễn Văn Thành', '0911111111', 'owner123', 'owner'),
+    await insertUser('Trần Thị Mai', '0922222222', 'owner123', 'owner'),
+    await insertUser('Lê Quốc Nam', '0933333333', 'owner123', 'owner'),
   ];
   // SĐT: 0944444444, 0955555555, ... 0999999999
-  const players = PLAYER_NAMES.map((name, i) => {
+  const players: SeedPlayer[] = [];
+  for (const [i, name] of PLAYER_NAMES.entries()) {
     const phone = `09${String(4 + i).repeat(8)}`;
-    return { id: insertUser(name, phone, 'player123', 'player'), name, phone };
-  });
+    players.push({ id: await insertUser(name, phone, 'player123', 'player'), name, phone });
+  }
   return { adminId, ownerIds, players };
 }
 
 /** 3 tổ chức mẫu, mỗi chủ sân 1 tổ chức; tổ chức đầu có thêm quản lý & nhân viên */
-function seedOrganizations(ownerIds: number[], players: SeedPlayer[]): number[] {
-  const orgIds = ORGANIZATIONS.map(
-    (o, i) =>
-      execute(
-        `INSERT INTO organizations(name, slug, tagline, description, logo_emoji, brand_color, phone, email, facebook, bank_info)
+async function seedOrganizations(ownerIds: number[], players: SeedPlayer[]): Promise<number[]> {
+  const orgIds: number[] = [];
+  for (const [i, o] of ORGANIZATIONS.entries()) {
+    orgIds.push(
+      (
+        await execute(
+          `INSERT INTO organizations(name, slug, tagline, description, logo_emoji, brand_color, phone, email, facebook, bank_info)
        VALUES (?,?,?,?,?,?,?,?,?,?)`,
-        o.name,
-        o.slug,
-        o.tagline,
-        o.description,
-        o.logo,
-        o.color,
-        o.phone,
-        o.email,
-        o.facebook,
-        `Vietcombank - 0123400${String(i + 1)} - ${o.name.toUpperCase()}`,
+          o.name,
+          o.slug,
+          o.tagline,
+          o.description,
+          o.logo,
+          o.color,
+          o.phone,
+          o.email,
+          o.facebook,
+          `Vietcombank - 0123400${String(i + 1)} - ${o.name.toUpperCase()}`,
+        )
       ).lastId,
-  );
-  const addMember = (orgId: number | undefined, userId: number | undefined, role: string): void => {
+    );
+  }
+  const addMember = async (
+    orgId: number | undefined,
+    userId: number | undefined,
+    role: string,
+  ): Promise<void> => {
     if (orgId === undefined || userId === undefined) return;
-    execute(
+    await execute(
       'INSERT INTO organization_members(organization_id, user_id, role) VALUES (?,?,?)',
       orgId,
       userId,
       role,
     );
   };
-  ownerIds.forEach((ownerId, i) => {
-    addMember(orgIds[i], ownerId, 'owner');
-  });
+  for (const [i, ownerId] of ownerIds.entries()) {
+    await addMember(orgIds[i], ownerId, 'owner');
+  }
   // nhân sự mẫu: quản lý (tài khoản riêng) + nhân viên (là 1 người chơi kiêm nhân viên trực quầy)
-  const managerId = execute(
-    `INSERT INTO users(name, phone, password_hash, role) VALUES (?,?,?,'player')`,
-    'Đỗ Quản Lý',
-    '0901111111',
-    hashPassword('staff123'),
+  const managerId = (
+    await execute(
+      `INSERT INTO users(name, phone, password_hash, role) VALUES (?,?,?,'player')`,
+      'Đỗ Quản Lý',
+      '0901111111',
+      hashPassword('staff123'),
+    )
   ).lastId;
-  const staffId = execute(
-    `INSERT INTO users(name, phone, password_hash, role) VALUES (?,?,?,'player')`,
-    'Lý Nhân Viên',
-    '0902222222',
-    hashPassword('staff123'),
+  const staffId = (
+    await execute(
+      `INSERT INTO users(name, phone, password_hash, role) VALUES (?,?,?,'player')`,
+      'Lý Nhân Viên',
+      '0902222222',
+      hashPassword('staff123'),
+    )
   ).lastId;
-  addMember(orgIds[0], managerId, 'manager');
-  addMember(orgIds[0], staffId, 'staff');
-  addMember(orgIds[1], players.at(-1)?.id, 'staff');
+  await addMember(orgIds[0], managerId, 'manager');
+  await addMember(orgIds[0], staffId, 'staff');
+  await addMember(orgIds[1], players.at(-1)?.id, 'staff');
   return orgIds;
 }
 
-function seedVenues(
+async function seedVenues(
   ownerIds: number[],
   orgIds: number[],
   adminId: number,
-): { venueIds: number[]; courts: SeedCourt[] } {
+): Promise<{ venueIds: number[]; courts: SeedCourt[] }> {
   const courts: SeedCourt[] = [];
   const venueIds: number[] = [];
-  VENUES.forEach((v, index) => {
-    const venueId = execute(
-      `INSERT INTO venues(organization_id, owner_id, name, address, district, lat, lng, description, amenities,
+  for (const [index, v] of VENUES.entries()) {
+    const venueId = (
+      await execute(
+        `INSERT INTO venues(organization_id, owner_id, name, address, district, lat, lng, description, amenities,
         open_hour, close_hour, phone, bank_info, auto_confirm, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      orgIds[v.owner] ?? null,
-      ownerIds[v.owner] ?? adminId,
-      v.name,
-      v.address,
-      v.district,
-      v.lat,
-      v.lng,
-      v.description,
-      JSON.stringify(v.amenities),
-      v.open,
-      v.close,
-      `028${String(3_800_000 + index * 1_234).padStart(7, '0')}`,
-      `Vietcombank - 01234${String(index + 1).padStart(5, '0')} - ${v.name.toUpperCase()}`,
-      v.autoConfirm ? 1 : 0,
-      v.status ?? 'active',
+        orgIds[v.owner] ?? null,
+        ownerIds[v.owner] ?? adminId,
+        v.name,
+        v.address,
+        v.district,
+        v.lat,
+        v.lng,
+        v.description,
+        JSON.stringify(v.amenities),
+        v.open,
+        v.close,
+        `028${String(3_800_000 + index * 1_234).padStart(7, '0')}`,
+        `Vietcombank - 01234${String(index + 1).padStart(5, '0')} - ${v.name.toUpperCase()}`,
+        v.autoConfirm ? 1 : 0,
+        v.status ?? 'active',
+      )
     ).lastId;
     venueIds.push(venueId);
     for (const [name, sport, surface] of v.courts) {
       const price = SPORTS[sport]?.defaultPrice ?? 100_000;
       const peak = roundTo10k(price * 1.5);
       const weekend = roundTo10k(price * 1.6);
-      const id = execute(
-        'INSERT INTO courts(venue_id, name, sport, surface, price, peak_price, weekend_price) VALUES (?,?,?,?,?,?,?)',
-        venueId,
-        name,
-        sport,
-        surface,
-        price,
-        peak,
-        weekend,
+      const id = (
+        await execute(
+          'INSERT INTO courts(venue_id, name, sport, surface, price, peak_price, weekend_price) VALUES (?,?,?,?,?,?,?)',
+          venueId,
+          name,
+          sport,
+          surface,
+          price,
+          peak,
+          weekend,
+        )
       ).lastId;
       if (v.status !== 'pending') {
         courts.push({ id, venueId, sport, open: v.open, close: v.close, price, peak, weekend });
       }
     }
-  });
+  }
   return { venueIds, courts };
 }
 
@@ -216,12 +235,12 @@ function pickHours(court: SeedCourt, random: Random, usedHours: Set<number>): nu
 }
 
 /** Đơn đặt sân: 20 ngày trước → 6 ngày tới */
-function seedBookings(
+async function seedBookings(
   courts: SeedCourt[],
   players: SeedPlayer[],
   random: Random,
   today: string,
-): SeedBookings {
+): Promise<SeedBookings> {
   let codeNumber = 1000;
   const result: SeedBookings = { completedOnline: [], futureOnline: [] };
 
@@ -245,27 +264,29 @@ function seedBookings(
         const commission = online && status !== 'cancelled' ? Math.round(total * 0.1) : 0;
         const createdAt = `${addDays(date, -1 - Math.floor(random.next() * 3))} 09:00:00`;
 
-        const id = execute(
-          `INSERT INTO bookings(code, court_id, venue_id, user_id, customer_name, customer_phone, date, start_hour, end_hour,
+        const id = (
+          await execute(
+            `INSERT INTO bookings(code, court_id, venue_id, user_id, customer_name, customer_phone, date, start_hour, end_hour,
             subtotal, total, commission, status, source, payment_method, payment_status, created_at)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-          `SG${String(codeNumber++)}`,
-          court.id,
-          court.venueId,
-          online ? player.id : null,
-          online ? player.name : random.pick(WALKIN_NAMES),
-          online ? player.phone : `09${String(Math.floor(10_000_000 + random.next() * 89_999_999))}`,
-          date,
-          start,
-          end,
-          total,
-          total,
-          commission,
-          status,
-          online ? 'online' : 'walkin',
-          paymentMethod,
-          paymentStatus,
-          createdAt,
+            `SG${String(codeNumber++)}`,
+            court.id,
+            court.venueId,
+            online ? player.id : null,
+            online ? player.name : random.pick(WALKIN_NAMES),
+            online ? player.phone : `09${String(Math.floor(10_000_000 + random.next() * 89_999_999))}`,
+            date,
+            start,
+            end,
+            total,
+            total,
+            commission,
+            status,
+            online ? 'online' : 'walkin',
+            paymentMethod,
+            paymentStatus,
+            createdAt,
+          )
         ).lastId;
 
         if (!online) continue;
@@ -280,14 +301,18 @@ function seedBookings(
   return result;
 }
 
-function seedReviews(completed: SeedBookings['completedOnline'], random: Random, today: string): void {
+async function seedReviews(
+  completed: SeedBookings['completedOnline'],
+  random: Random,
+  today: string,
+): Promise<void> {
   for (const b of completed) {
     if (random.next() > 0.35) continue;
     let rating = 3;
     if (random.next() < 0.55) rating = 5;
     else if (random.next() < 0.8) rating = 4;
     const reply = rating < 4 && random.next() < 0.7 ? 'Cảm ơn góp ý, sân sẽ cải thiện sớm ạ!' : null;
-    execute(
+    await execute(
       'INSERT INTO reviews(venue_id, user_id, booking_id, rating, comment, reply, created_at) VALUES (?,?,?,?,?,?,?)',
       b.venueId,
       b.userId,
@@ -300,13 +325,13 @@ function seedReviews(completed: SeedBookings['completedOnline'], random: Random,
   }
 }
 
-function seedMatches(future: SeedBookings['futureOnline'], random: Random): void {
+async function seedMatches(future: SeedBookings['futureOnline'], random: Random): Promise<void> {
   const hosts = new Set<number>();
   for (const b of future) {
     if (hosts.size >= 4 || hosts.has(b.userId)) continue;
     const findOpponent = b.sport.startsWith('football') && hosts.size % 2 === 0;
     hosts.add(b.userId);
-    execute(
+    await execute(
       'INSERT INTO matches(booking_id, host_id, type, level, slots_needed, price_per_person, note) VALUES (?,?,?,?,?,?,?)',
       b.id,
       b.userId,
@@ -321,16 +346,16 @@ function seedMatches(future: SeedBookings['futureOnline'], random: Random): void
   }
 }
 
-function seedVouchers(firstVenueId: number | null, today: string): void {
-  const insertVoucher = (
+async function seedVouchers(firstVenueId: number | null, today: string): Promise<void> {
+  const insertVoucher = async (
     venueId: number | null,
     code: string,
     description: string,
     type: string,
     values: [value: number, maxDiscount: number, minOrder: number, uses: number, days: number],
-  ): void => {
+  ): Promise<void> => {
     const [value, maxDiscount, minOrder, uses, days] = values;
-    execute(
+    await execute(
       `INSERT INTO vouchers(venue_id, code, description, type, value, max_discount, min_order, uses_left, valid_to)
        VALUES (?,?,?,?,?,?,?,?,?)`,
       venueId,
@@ -344,15 +369,21 @@ function seedVouchers(firstVenueId: number | null, today: string): void {
       addDays(today, days),
     );
   };
-  insertVoucher(
+  await insertVoucher(
     null,
     'SANGO10',
     'Giảm 10% tối đa 50.000đ cho mọi sân',
     'percent',
     [10, 50_000, 100_000, 500, 60],
   );
-  insertVoucher(null, 'NEWUSER', 'Giảm 30.000đ cho đơn từ 150.000đ', 'fixed', [30_000, 0, 150_000, 200, 30]);
-  insertVoucher(
+  await insertVoucher(
+    null,
+    'NEWUSER',
+    'Giảm 30.000đ cho đơn từ 150.000đ',
+    'fixed',
+    [30_000, 0, 150_000, 200, 30],
+  );
+  await insertVoucher(
     firstVenueId,
     'THANHCONG20',
     'Giảm 20% tại Sân bóng Thành Công',
@@ -361,9 +392,9 @@ function seedVouchers(firstVenueId: number | null, today: string): void {
   );
 }
 
-function seedNotifications(adminId: number, firstPlayer: SeedPlayer | undefined): void {
-  const insert = (userId: number, title: string, body: string, link: string): void => {
-    execute(
+async function seedNotifications(adminId: number, firstPlayer: SeedPlayer | undefined): Promise<void> {
+  const insert = async (userId: number, title: string, body: string, link: string): Promise<void> => {
+    await execute(
       'INSERT INTO notifications(user_id, title, body, link) VALUES (?,?,?,?)',
       userId,
       title,
@@ -372,14 +403,14 @@ function seedNotifications(adminId: number, firstPlayer: SeedPlayer | undefined)
     );
   };
   if (firstPlayer) {
-    insert(
+    await insert(
       firstPlayer.id,
       'Chào mừng đến SanGo! ⚽',
       'Nhập mã SANGO10 để được giảm 10% cho lần đặt sân đầu tiên.',
       '/',
     );
   }
-  insert(adminId, 'Có cụm sân chờ duyệt', 'Nhà thi đấu Phương Nam đang chờ duyệt.', '/admin/venues');
+  await insert(adminId, 'Có cụm sân chờ duyệt', 'Nhà thi đấu Phương Nam đang chờ duyệt.', '/admin/venues');
 }
 
 function pickStatus(dayOffset: number, online: boolean, next: () => number): string {

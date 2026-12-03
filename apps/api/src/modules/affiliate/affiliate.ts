@@ -44,13 +44,13 @@ export const affiliateRouter = Router();
 affiliateRouter.use(requireFeature('affiliate'));
 
 /** Tối đa 3 sản phẩm gợi ý, ưu tiên đúng môn */
-affiliateRouter.get('/', (req, res) => {
-  if (resolveSite(req)) {
+affiliateRouter.get('/', async (req, res) => {
+  if (await resolveSite(req)) {
     res.json([]);
     return;
   }
   const { sport } = parse(z.object({ sport: z.string().max(30).optional() }), req.query);
-  const list = queryAll<PublicAffiliate>(
+  const list = await queryAll<PublicAffiliate>(
     `SELECT id, name, merchant, price, sport FROM affiliate_products
      WHERE active = 1 AND (sport IS NULL OR sport = ?) ORDER BY sport IS NULL, RANDOM() LIMIT 3`,
     sport ?? '',
@@ -58,34 +58,41 @@ affiliateRouter.get('/', (req, res) => {
   res.json(list);
 });
 
-affiliateRouter.get('/:id/go', (req, res) => {
+affiliateRouter.get('/:id/go', async (req, res) => {
   const id = parse(idSchema, req.params.id);
-  const row = queryOne<{ url: string }>('SELECT url FROM affiliate_products WHERE id = ? AND active = 1', id);
+  const row = await queryOne<{ url: string }>(
+    'SELECT url FROM affiliate_products WHERE id = ? AND active = 1',
+    id,
+  );
   if (!row) return notFound();
-  execute('UPDATE affiliate_products SET clicks = clicks + 1 WHERE id = ?', id);
+  await execute('UPDATE affiliate_products SET clicks = clicks + 1 WHERE id = ?', id);
   res.redirect(302, row.url);
 });
 
 export const adminAffiliateRouter = Router();
 adminAffiliateRouter.use('/affiliate', requireFeature('affiliate'));
 
-adminAffiliateRouter.get('/affiliate', (_req, res) => {
-  res.json(queryAll<Row>('SELECT * FROM affiliate_products ORDER BY clicks DESC, id DESC').map(toProduct));
+adminAffiliateRouter.get('/affiliate', async (_req, res) => {
+  res.json(
+    (await queryAll<Row>('SELECT * FROM affiliate_products ORDER BY clicks DESC, id DESC')).map(toProduct),
+  );
 });
 
-adminAffiliateRouter.post('/affiliate', (req, res) => {
+adminAffiliateRouter.post('/affiliate', async (req, res) => {
   const p = parse(productSchema, req.body);
-  const id = execute(
-    `INSERT INTO affiliate_products(name, merchant, price, url, sport, commission_rate, active)
+  const id = (
+    await execute(
+      `INSERT INTO affiliate_products(name, merchant, price, url, sport, commission_rate, active)
      VALUES (?,?,?,?,?,?,?)`,
-    ...values(p),
+      ...values(p),
+    )
   ).lastId;
   res.json({ id });
 });
 
-adminAffiliateRouter.put('/affiliate/:id', (req, res) => {
+adminAffiliateRouter.put('/affiliate/:id', async (req, res) => {
   const p = parse(productSchema, req.body);
-  execute(
+  await execute(
     `UPDATE affiliate_products SET name=?, merchant=?, price=?, url=?, sport=?, commission_rate=?, active=?
      WHERE id = ?`,
     ...values(p),

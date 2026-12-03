@@ -9,12 +9,12 @@ import { organizationsRepository } from './organizations.repository.js';
 
 export const organizationsRouter = Router();
 
-organizationsRouter.get('/:slug', (req, res) => {
+organizationsRouter.get('/:slug', async (req, res) => {
   const slug = parse(z.string().trim().toLowerCase().max(40), req.params.slug);
-  const org = organizationsRepository.findPublicBySlug(slug);
+  const org = await organizationsRepository.findPublicBySlug(slug);
   if (!org) return notFound('Không tìm thấy tổ chức');
-  const favorites = new Set(req.user ? favoritesRepository.venueIds(req.user.id) : []);
-  const venues = searchVenues({ org: slug }, favorites);
+  const favorites = new Set(req.user ? await favoritesRepository.venueIds(req.user.id) : []);
+  const venues = await searchVenues({ org: slug }, favorites);
   const site: OrgSite = {
     org,
     venues,

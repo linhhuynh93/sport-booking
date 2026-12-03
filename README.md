@@ -57,19 +57,23 @@ docker compose up -d --build        # production: api :4000, player :3000, owner
 docker compose -f docker-compose.dev.yml up   # dev, hot reload: :5173 / :5174 / :5175
 ```
 
-Dữ liệu SQLite lưu trong volume `sango-data`. Xoá dữ liệu: `docker compose down -v`.
-DB cũ tự được nâng cấp cấu trúc khi khởi động, nhưng dữ liệu mẫu mới (gói, hoá đơn, sân nổi bật) chỉ có khi tạo lại DB.
+CSDL là **PostgreSQL 17** (service `postgres`, dữ liệu trong volume `sango-pg`, không mở cổng ra ngoài).
+Lần đầu khởi động API tự tạo bảng và dữ liệu mẫu. Xoá toàn bộ dữ liệu: `docker compose down -v`.
+Chạy thật: đặt mật khẩu CSDL bằng biến `POSTGRES_PASSWORD` trước khi `docker compose up`.
 Biến môi trường `ROOT_DOMAIN` (mặc định `localhost`) là tên miền gốc cho website con của tổ chức.
 
-## Chạy trực tiếp bằng Node (cần Node 22.5+)
+## Chạy trực tiếp bằng Node (cần Node 22+ và PostgreSQL)
 
 ```bash
+docker compose -f docker-compose.dev.yml up -d postgres   # PostgreSQL dev tại localhost:5432 (sango/sango)
 npm install
 npm run dev          # API :4000 + 3 Vite dev server :5173 (người chơi) :5174 (chủ sân) :5175 (quản trị)
 npm run build && npm start   # production: API :4000 + 3 site :3000 / :3001 / :3002
 # chạy riêng từng site: node apps/web/serve.mjs owner 3001  (sau khi build)
-npm run db:reset     # xoá DB, lần chạy sau tự tạo lại dữ liệu mẫu
+npm run db:reset     # xoá toàn bộ dữ liệu, lần chạy API sau tự tạo lại dữ liệu mẫu
 ```
+
+Kết nối CSDL qua `DATABASE_URL` (mặc định `postgres://sango:sango@localhost:5432/sango`), số kết nối tối đa `DB_POOL_SIZE` (mặc định 10).
 
 ## Tài khoản demo
 
@@ -91,7 +95,7 @@ Thanh toán online và SMS/OTP đang **mô phỏng** – cần tích hợp VNPay
 
 ```
 packages/shared     Kiểu dữ liệu TypeScript dùng chung FE ↔ BE
-apps/api            Node 22 + Express 5 + zod + SQLite (node:sqlite)
+apps/api            Node 22 + Express 5 + zod + PostgreSQL (pg)
   src/config        Biến môi trường
   src/db            Kết nối, schema, dữ liệu mẫu
   src/lib           Tiện ích: lỗi HTTP, thời gian VN, mật khẩu, validate

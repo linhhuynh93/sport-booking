@@ -14,41 +14,43 @@ const PUBLIC_COLUMNS =
   'id, name, slug, tagline, description, logo_emoji, brand_color, phone, email, facebook, site_theme';
 
 export const organizationsRepository = {
-  findById: (id: number): Organization | undefined =>
-    queryOne<Organization>('SELECT * FROM organizations WHERE id = ?', id),
+  findById: async (id: number): Promise<Organization | undefined> =>
+    await queryOne<Organization>('SELECT * FROM organizations WHERE id = ?', id),
 
-  findPublicBySlug: (slug: string): OrgPublic | undefined =>
-    queryOne<OrgPublic>(
+  findPublicBySlug: async (slug: string): Promise<OrgPublic | undefined> =>
+    await queryOne<OrgPublic>(
       `SELECT ${PUBLIC_COLUMNS} FROM organizations WHERE slug = ? AND status = 'active'`,
       slug,
     ),
 
-  findPublicByDomain: (domain: string): OrgPublic | undefined =>
-    queryOne<OrgPublic>(
+  findPublicByDomain: async (domain: string): Promise<OrgPublic | undefined> =>
+    await queryOne<OrgPublic>(
       `SELECT ${PUBLIC_COLUMNS} FROM organizations WHERE custom_domain = ? AND status = 'active'`,
       domain,
     ),
 
-  findPublicById: (id: number | null): OrgPublic | null =>
+  findPublicById: async (id: number | null): Promise<OrgPublic | null> =>
     id == null
       ? null
-      : (queryOne<OrgPublic>(`SELECT ${PUBLIC_COLUMNS} FROM organizations WHERE id = ?`, id) ?? null),
+      : ((await queryOne<OrgPublic>(`SELECT ${PUBLIC_COLUMNS} FROM organizations WHERE id = ?`, id)) ?? null),
 
-  slugTaken: (slug: string, exceptId = 0): boolean =>
-    !!queryOne('SELECT 1 FROM organizations WHERE slug = ? AND id != ?', slug, exceptId),
+  slugTaken: async (slug: string, exceptId = 0): Promise<boolean> =>
+    !!(await queryOne('SELECT 1 FROM organizations WHERE slug = ? AND id != ?', slug, exceptId)),
 
-  domainTaken: (domain: string, exceptId = 0): boolean =>
-    !!queryOne('SELECT 1 FROM organizations WHERE custom_domain = ? AND id != ?', domain, exceptId),
+  domainTaken: async (domain: string, exceptId = 0): Promise<boolean> =>
+    !!(await queryOne('SELECT 1 FROM organizations WHERE custom_domain = ? AND id != ?', domain, exceptId)),
 
-  create: (input: OrgInput): number =>
-    execute(
-      `INSERT INTO organizations(name, slug, tagline, description, logo_emoji, brand_color, phone, email, facebook,
+  create: async (input: OrgInput): Promise<number> =>
+    (
+      await execute(
+        `INSERT INTO organizations(name, slug, tagline, description, logo_emoji, brand_color, phone, email, facebook,
         bank_info, custom_domain) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-      ...orgValues(input),
+        ...orgValues(input),
+      )
     ).lastId,
 
-  update(id: number, input: OrgInput): void {
-    execute(
+  async update(id: number, input: OrgInput): Promise<void> {
+    await execute(
       `UPDATE organizations SET name=?, slug=?, tagline=?, description=?, logo_emoji=?, brand_color=?, phone=?, email=?,
         facebook=?, bank_info=?, custom_domain=? WHERE id = ?`,
       ...orgValues(input),
@@ -56,73 +58,86 @@ export const organizationsRepository = {
     );
   },
 
-  setSiteTheme(id: number, theme: SiteTheme): void {
-    execute('UPDATE organizations SET site_theme = ? WHERE id = ?', theme, id);
+  async setSiteTheme(id: number, theme: SiteTheme): Promise<void> {
+    await execute('UPDATE organizations SET site_theme = ? WHERE id = ?', theme, id);
   },
 
   /** Đổi tên miền → cấp mã xác minh mới, chờ xác minh lại */
-  resetDomainToken(id: number, token: string | null): void {
-    execute('UPDATE organizations SET domain_token = ?, domain_verified_at = NULL WHERE id = ?', token, id);
+  async resetDomainToken(id: number, token: string | null): Promise<void> {
+    await execute(
+      'UPDATE organizations SET domain_token = ?, domain_verified_at = NULL WHERE id = ?',
+      token,
+      id,
+    );
   },
 
-  markDomainVerified(id: number): void {
-    execute("UPDATE organizations SET domain_verified_at = datetime('now') WHERE id = ?", id);
+  async markDomainVerified(id: number): Promise<void> {
+    await execute("UPDATE organizations SET domain_verified_at = datetime('now') WHERE id = ?", id);
   },
 
-  setStatus(id: number, status: OrgStatus): void {
-    execute('UPDATE organizations SET status = ? WHERE id = ?', status, id);
+  async setStatus(id: number, status: OrgStatus): Promise<void> {
+    await execute('UPDATE organizations SET status = ? WHERE id = ?', status, id);
   },
 
-  listAll: (): Organization[] => queryAll<Organization>('SELECT * FROM organizations ORDER BY id'),
+  listAll: async (): Promise<Organization[]> =>
+    await queryAll<Organization>('SELECT * FROM organizations ORDER BY id'),
 
   // ----- thành viên -----
-  listForUser: (userId: number): MyOrg[] =>
-    queryAll<MyOrg>(
+  listForUser: async (userId: number): Promise<MyOrg[]> =>
+    await queryAll<MyOrg>(
       `SELECT o.id, o.name, o.slug, o.logo_emoji, o.brand_color, o.status, m.role
        FROM organization_members m JOIN organizations o ON o.id = m.organization_id
        WHERE m.user_id = ? ORDER BY m.created_at, o.id`,
       userId,
     ),
 
-  roleOf: (orgId: number, userId: number): OrgRole | undefined =>
-    queryOne<{ role: OrgRole }>(
-      'SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ?',
-      orgId,
-      userId,
+  roleOf: async (orgId: number, userId: number): Promise<OrgRole | undefined> =>
+    (
+      await queryOne<{ role: OrgRole }>(
+        'SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ?',
+        orgId,
+        userId,
+      )
     )?.role,
 
-  members: (orgId: number): OrgMember[] =>
-    queryAll<Omit<OrgMember, 'venue_ids'> & { venue_list: string | null }>(
-      `SELECT u.id AS user_id, u.name, u.phone, m.role, m.created_at, m.custom_role_id,
+  members: async (orgId: number): Promise<OrgMember[]> =>
+    (
+      await queryAll<Omit<OrgMember, 'venue_ids'> & { venue_list: string | null }>(
+        `SELECT u.id AS user_id, u.name, u.phone, m.role, m.created_at, m.custom_role_id,
          r.name AS custom_role_name,
-         (SELECT GROUP_CONCAT(venue_id) FROM member_venues mv
+         (SELECT string_agg(venue_id::text, ',') FROM member_venues mv
            WHERE mv.organization_id = m.organization_id AND mv.user_id = m.user_id) AS venue_list
        FROM organization_members m JOIN users u ON u.id = m.user_id
        LEFT JOIN org_custom_roles r ON r.id = m.custom_role_id
        WHERE m.organization_id = ?
        ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'manager' THEN 1 ELSE 2 END, u.name`,
-      orgId,
+        orgId,
+      )
     ).map(({ venue_list, ...m }) => ({
       ...m,
       venue_ids: venue_list ? venue_list.split(',').map(Number) : [],
     })),
 
-  memberIds: (orgId: number, roles: readonly OrgRole[]): number[] =>
-    queryAll<{ user_id: number }>(
-      `SELECT user_id FROM organization_members WHERE organization_id = ? AND role IN (${roles.map(() => '?').join(',')})`,
-      orgId,
-      ...roles,
+  memberIds: async (orgId: number, roles: readonly OrgRole[]): Promise<number[]> =>
+    (
+      await queryAll<{ user_id: number }>(
+        `SELECT user_id FROM organization_members WHERE organization_id = ? AND role IN (${roles.map(() => '?').join(',')})`,
+        orgId,
+        ...roles,
+      )
     ).map((r) => r.user_id),
 
-  countRole: (orgId: number, role: OrgRole): number =>
-    queryOne<{ n: number }>(
-      'SELECT COUNT(*) AS n FROM organization_members WHERE organization_id = ? AND role = ?',
-      orgId,
-      role,
+  countRole: async (orgId: number, role: OrgRole): Promise<number> =>
+    (
+      await queryOne<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM organization_members WHERE organization_id = ? AND role = ?',
+        orgId,
+        role,
+      )
     )?.n ?? 0,
 
-  addMember(orgId: number, userId: number, role: OrgRole): void {
-    execute(
+  async addMember(orgId: number, userId: number, role: OrgRole): Promise<void> {
+    await execute(
       'INSERT INTO organization_members(organization_id, user_id, role) VALUES (?,?,?)',
       orgId,
       userId,
@@ -130,8 +145,8 @@ export const organizationsRepository = {
     );
   },
 
-  setRole(orgId: number, userId: number, role: OrgRole): void {
-    execute(
+  async setRole(orgId: number, userId: number, role: OrgRole): Promise<void> {
+    await execute(
       'UPDATE organization_members SET role = ? WHERE organization_id = ? AND user_id = ?',
       role,
       orgId,
@@ -139,18 +154,22 @@ export const organizationsRepository = {
     );
   },
 
-  removeMember(orgId: number, userId: number): void {
-    execute('DELETE FROM organization_members WHERE organization_id = ? AND user_id = ?', orgId, userId);
-    execute('DELETE FROM member_venues WHERE organization_id = ? AND user_id = ?', orgId, userId);
+  async removeMember(orgId: number, userId: number): Promise<void> {
+    await execute(
+      'DELETE FROM organization_members WHERE organization_id = ? AND user_id = ?',
+      orgId,
+      userId,
+    );
+    await execute('DELETE FROM member_venues WHERE organization_id = ? AND user_id = ?', orgId, userId);
   },
 
-  counts: (orgId: number): { venue_count: number; member_count: number } =>
-    queryOne<{ venue_count: number; member_count: number }>(
+  counts: async (orgId: number): Promise<{ venue_count: number; member_count: number }> =>
+    (await queryOne<{ venue_count: number; member_count: number }>(
       `SELECT (SELECT COUNT(*) FROM venues WHERE organization_id = ?) AS venue_count,
               (SELECT COUNT(*) FROM organization_members WHERE organization_id = ?) AS member_count`,
       orgId,
       orgId,
-    ) ?? { venue_count: 0, member_count: 0 },
+    )) ?? { venue_count: 0, member_count: 0 },
 };
 
 function orgValues(o: OrgInput): (string | null)[] {

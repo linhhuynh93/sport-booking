@@ -27,58 +27,58 @@ export const updateProfileSchema = z.object({
     .default(''),
 });
 
-function startSession(user: UserRow): AuthResponse {
+async function startSession(user: UserRow): Promise<AuthResponse> {
   const token = randomToken();
-  usersRepository.createSession(token, user.id);
+  await usersRepository.createSession(token, user.id);
   return { token, user: toPublicUser(user) };
 }
 
 export const authService = {
-  register(input: z.infer<typeof registerSchema>): AuthResponse {
-    if (usersRepository.findByPhone(input.phone)) badRequest('Số điện thoại đã được đăng ký');
-    const id = usersRepository.create({
+  async register(input: z.infer<typeof registerSchema>): Promise<AuthResponse> {
+    if (await usersRepository.findByPhone(input.phone)) badRequest('Số điện thoại đã được đăng ký');
+    const id = await usersRepository.create({
       name: input.name,
       phone: input.phone,
       email: input.email || null,
       passwordHash: hashPassword(input.password),
       role: input.role,
     });
-    const user = usersRepository.findById(id);
+    const user = await usersRepository.findById(id);
     if (!user) throw new HttpError(500, 'Không tạo được tài khoản');
 
     if (input.role === 'owner') {
-      notificationsService.notify(
+      await notificationsService.notify(
         id,
         'Chào mừng bạn đến SanGo! 🎉',
         'Hãy tạo cụm sân đầu tiên. Sân sẽ hiển thị cho người chơi sau khi được duyệt.',
         '/owner/venues',
       );
     } else {
-      notificationsService.notify(
+      await notificationsService.notify(
         id,
         'Chào mừng bạn đến SanGo! 🎉',
         'Nhập mã SANGO10 để được giảm 10% lần đặt đầu.',
         '/',
       );
     }
-    return startSession(user);
+    return await startSession(user);
   },
 
-  login(input: z.infer<typeof loginSchema>): AuthResponse {
-    const user = usersRepository.findByPhone(input.phone);
+  async login(input: z.infer<typeof loginSchema>): Promise<AuthResponse> {
+    const user = await usersRepository.findByPhone(input.phone);
     if (!user || !verifyPassword(input.password, user.password_hash)) {
       return badRequest('Sai số điện thoại hoặc mật khẩu');
     }
     if (user.status === 'locked') forbidden('Tài khoản đã bị khoá, vui lòng liên hệ quản trị');
-    return startSession(user);
+    return await startSession(user);
   },
 
-  updateProfile(user: UserRow, input: z.infer<typeof updateProfileSchema>): PublicUser {
+  async updateProfile(user: UserRow, input: z.infer<typeof updateProfileSchema>): Promise<PublicUser> {
     if (input.new_password) {
       if (!verifyPassword(input.old_password, user.password_hash)) badRequest('Mật khẩu hiện tại không đúng');
-      usersRepository.updatePassword(user.id, hashPassword(input.new_password));
+      await usersRepository.updatePassword(user.id, hashPassword(input.new_password));
     }
-    usersRepository.updateProfile(user.id, input.name || user.name, input.email || null);
-    return toPublicUser(usersRepository.findById(user.id) ?? user);
+    await usersRepository.updateProfile(user.id, input.name || user.name, input.email || null);
+    return toPublicUser((await usersRepository.findById(user.id)) ?? user);
   },
 };

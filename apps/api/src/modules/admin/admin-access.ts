@@ -89,9 +89,11 @@ const parsePerms = (json: string): AdminPermission[] => {
 };
 
 /** Quyền của 1 admin: null = toàn quyền */
-export function adminPermissionsOf(user: Pick<UserRow, 'role' | 'admin_role_id'>): AdminPermission[] | null {
+export async function adminPermissionsOf(
+  user: Pick<UserRow, 'role' | 'admin_role_id'>,
+): Promise<AdminPermission[] | null> {
   if (user.role !== 'admin' || user.admin_role_id == null) return null;
-  const row = queryOne<RoleRow>('SELECT * FROM admin_roles WHERE id = ?', user.admin_role_id);
+  const row = await queryOne<RoleRow>('SELECT * FROM admin_roles WHERE id = ?', user.admin_role_id);
   return row ? parsePerms(row.permissions) : [];
 }
 
@@ -99,9 +101,9 @@ export const isSuperAdmin = (user: Pick<UserRow, 'role' | 'admin_role_id'>): boo
   user.role === 'admin' && user.admin_role_id == null;
 
 /** Middleware: kiểm tra quyền theo đường dẫn */
-export function adminRouteGuard(req: Request, _res: Response, next: NextFunction): void {
+export async function adminRouteGuard(req: Request, _res: Response, next: NextFunction): Promise<void> {
   const user = currentUser(req);
-  const perms = adminPermissionsOf(user);
+  const perms = await adminPermissionsOf(user);
   if (perms === null) {
     next();
     return;
@@ -126,10 +128,12 @@ const roleSchema = z.object({
 });
 const adminSchema = z.object({ admin_role_id: z.coerce.number().int().positive().nullable() });
 
-const roles = (): AdminRole[] =>
-  queryAll<RoleRow & { admin_count: number }>(
-    `SELECT r.*, (SELECT COUNT(*) FROM users u WHERE u.admin_role_id = r.id AND u.role = 'admin') AS admin_count
+const roles = async (): Promise<AdminRole[]> =>
+  (
+    await queryAll<RoleRow & { admin_count: number }>(
+      `SELECT r.*, (SELECT COUNT(*) FROM users u WHERE u.admin_role_id = r.id AND u.role = 'admin') AS admin_count
      FROM admin_roles r ORDER BY r.name`,
+    )
   ).map((r) => ({
     id: r.id,
     name: r.name,
@@ -137,23 +141,25 @@ const roles = (): AdminRole[] =>
     admin_count: r.admin_count,
   }));
 
-const admins = (): AdminAccount[] =>
-  queryAll<AdminAccount>(
+const admins = async (): Promise<AdminAccount[]> =>
+  await queryAll<AdminAccount>(
     `SELECT u.id, u.name, u.phone, u.admin_role_id, r.name AS role_name, u.status
      FROM users u LEFT JOIN admin_roles r ON r.id = u.admin_role_id
      WHERE u.role = 'admin' ORDER BY u.admin_role_id IS NOT NULL, u.name`,
   );
 
-function assertRole(id: number | null): void {
-  if (id !== null && !queryOne('SELECT 1 FROM admin_roles WHERE id = ?', id))
+async function assertRole(id: number | null): Promise<void> {
+  if (id !== null && !(await queryOne('SELECT 1 FROM admin_roles WHERE id = ?', id)))
     badRequest('Vai trò không tồn tại');
 }
 
-function assertKeepsSuperAdmin(userId: number): void {
-  const target = usersRepository.findById(userId);
+async function assertKeepsSuperAdmin(userId: number): Promise<void> {
+  const target = await usersRepository.findById(userId);
   if (!target || !isSuperAdmin(target)) return;
-  const n = queryOne<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND admin_role_id IS NULL AND status = 'active'",
+  const n = (
+    await queryOne<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND admin_role_id IS NULL AND status = 'active'",
+    )
   )?.n;
   if ((n ?? 0) <= 1) badRequest('Cần giữ ít nhất 1 quản trị viên chính');
 }
@@ -161,31 +167,39 @@ function assertKeepsSuperAdmin(userId: number): void {
 /** /api/admin/access/* – chỉ quản trị viên chính */
 export const adminAccessRouter = Router();
 
-adminAccessRouter.get('/access', (_req, res) => {
-  const catalog: AdminAccessCatalog = { permissions: ADMIN_PERMISSIONS, roles: roles(), admins: admins() };
+adminAccessRouter.get('/access', async (_req, res) => {
+  const catalog: AdminAccessCatalog = {
+    permissions: ADMIN_PERMISSIONS,
+    roles: await roles(),
+    admins: await admins(),
+  };
   res.json(catalog);
 });
 
-adminAccessRouter.post('/access/roles', (req, res) => {
+adminAccessRouter.post('/access/roles', async (req, res) => {
   const input = parse(roleSchema, req.body);
   res.json({
-    id: execute(
-      'INSERT INTO admin_roles(name, permissions) VALUES (?,?)',
-      input.name,
-      JSON.stringify(input.permissions),
+    id: (
+      await execute(
+        'INSERT INTO admin_roles(name, permissions) VALUES (?,?)',
+        input.name,
+        JSON.stringify(input.permissions),
+      )
     ).lastId,
   });
 });
 
-adminAccessRouter.put('/access/roles/:id', (req, res) => {
+adminAccessRouter.put('/access/roles/:id', async (req, res) => {
   const id = parse(idSchema, req.params.id);
   const input = parse(roleSchema, req.body);
   if (
-    !execute(
-      'UPDATE admin_roles SET name = ?, permissions = ? WHERE id = ?',
-      input.name,
-      JSON.stringify(input.permissions),
-      id,
+    !(
+      await execute(
+        'UPDATE admin_roles SET name = ?, permissions = ? WHERE id = ?',
+        input.name,
+        JSON.stringify(input.permissions),
+        id,
+      )
     ).changes
   ) {
     notFound('Không tìm thấy vai trò');
@@ -193,26 +207,26 @@ adminAccessRouter.put('/access/roles/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-adminAccessRouter.delete('/access/roles/:id', (req, res) => {
+adminAccessRouter.delete('/access/roles/:id', async (req, res) => {
   const id = parse(idSchema, req.params.id);
-  if (queryOne("SELECT 1 FROM users WHERE admin_role_id = ? AND role = 'admin'", id)) {
+  if (await queryOne("SELECT 1 FROM users WHERE admin_role_id = ? AND role = 'admin'", id)) {
     badRequest('Vai trò đang được gán cho quản trị viên, hãy đổi vai trò của họ trước');
   }
-  execute('DELETE FROM admin_roles WHERE id = ?', id);
+  await execute('DELETE FROM admin_roles WHERE id = ?', id);
   res.json({ ok: true });
 });
 
 /** Cấp quyền quản trị cho tài khoản có sẵn (theo SĐT) */
-adminAccessRouter.post('/access/admins', (req, res) => {
+adminAccessRouter.post('/access/admins', async (req, res) => {
   const { phone, admin_role_id } = parse(adminSchema.extend({ phone: phoneSchema }), req.body);
-  const user = usersRepository.findByPhone(phone);
+  const user = await usersRepository.findByPhone(phone);
   if (!user) badRequest('Số điện thoại chưa có tài khoản SanGo. Hãy nhờ người đó đăng ký trước.');
   if (user.role === 'admin') badRequest('Người này đã là quản trị viên');
   if (user.role === 'owner')
     badRequest('Tài khoản chủ sân không thể làm quản trị viên, hãy dùng tài khoản khác');
-  assertRole(admin_role_id);
-  execute("UPDATE users SET role = 'admin', admin_role_id = ? WHERE id = ?", admin_role_id, user.id);
-  notificationsService.notify(
+  await assertRole(admin_role_id);
+  await execute("UPDATE users SET role = 'admin', admin_role_id = ? WHERE id = ?", admin_role_id, user.id);
+  await notificationsService.notify(
     user.id,
     '🛡️ Bạn được cấp quyền quản trị SanGo',
     'Đăng nhập trang quản trị để bắt đầu.',
@@ -221,25 +235,28 @@ adminAccessRouter.post('/access/admins', (req, res) => {
   res.json({ ok: true });
 });
 
-adminAccessRouter.put('/access/admins/:id', (req, res) => {
+adminAccessRouter.put('/access/admins/:id', async (req, res) => {
   const id = parse(idSchema, req.params.id);
   const { admin_role_id } = parse(adminSchema, req.body);
-  const target = usersRepository.findById(id);
+  const target = await usersRepository.findById(id);
   if (target?.role !== 'admin') return notFound('Không tìm thấy quản trị viên');
-  assertRole(admin_role_id);
-  if (admin_role_id !== null) assertKeepsSuperAdmin(id);
-  execute('UPDATE users SET admin_role_id = ? WHERE id = ?', admin_role_id, id);
+  await assertRole(admin_role_id);
+  if (admin_role_id !== null) await assertKeepsSuperAdmin(id);
+  await execute('UPDATE users SET admin_role_id = ? WHERE id = ?', admin_role_id, id);
   res.json({ ok: true });
 });
 
 /** Thu hồi quyền quản trị → về tài khoản người chơi */
-adminAccessRouter.delete('/access/admins/:id', (req, res) => {
+adminAccessRouter.delete('/access/admins/:id', async (req, res) => {
   const id = parse(idSchema, req.params.id);
   if (id === currentUser(req).id) badRequest('Không thể tự thu hồi quyền của chính mình');
-  assertKeepsSuperAdmin(id);
-  transaction(() => {
-    execute("UPDATE users SET role = 'player', admin_role_id = NULL WHERE id = ? AND role = 'admin'", id);
-    usersRepository.deleteSessionsOf(id);
+  await assertKeepsSuperAdmin(id);
+  await transaction(async () => {
+    await execute(
+      "UPDATE users SET role = 'player', admin_role_id = NULL WHERE id = ? AND role = 'admin'",
+      id,
+    );
+    await usersRepository.deleteSessionsOf(id);
   });
   res.json({ ok: true });
 });

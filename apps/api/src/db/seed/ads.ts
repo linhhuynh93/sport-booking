@@ -2,7 +2,7 @@
 import { execute } from '../connection.js';
 import { addDays } from '../../lib/time.js';
 
-export function seedAds(today: string): void {
+export async function seedAds(today: string): Promise<void> {
   const ads = [
     {
       advertiser: 'Hydra+',
@@ -48,7 +48,7 @@ export function seedAds(today: string): void {
     },
   ];
   for (const a of ads) {
-    execute(
+    await execute(
       `INSERT INTO ads(advertiser, title, body, cta, url, placement, sport, starts_on, ends_on, price, impressions, clicks)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
       a.advertiser,

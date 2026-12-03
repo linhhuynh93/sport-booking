@@ -10,29 +10,30 @@ import { isEnabled } from '../features/features.js';
  * Thứ tự: tên miền riêng (custom_domain) → tên miền con <slug>.<ROOT_DOMAIN>.
  * Trả null khi truy cập sàn chung.
  */
-export function resolveSite(req: Request): OrgPublic | null {
+export async function resolveSite(req: Request): Promise<OrgPublic | null> {
   const host = req.hostname.toLowerCase();
   if (!host || host === env.rootDomain || host === `www.${env.rootDomain}`) return null;
 
-  const byDomain = organizationsRepository.findPublicByDomain(host);
+  const byDomain = await organizationsRepository.findPublicByDomain(host);
   if (byDomain) {
     // khi bật xác minh tên miền: chỉ chạy sau khi chủ sân xác minh bản ghi TXT
-    const org = organizationsRepository.findById(byDomain.id);
+    const org = await organizationsRepository.findById(byDomain.id);
     if (isEnabled('domain_verify') && !org?.domain_verified_at) return null;
-    return allowed(byDomain, 'custom_domain');
+    return await allowed(byDomain, 'custom_domain');
   }
 
   const suffix = `.${env.rootDomain}`;
   if (host.endsWith(suffix)) {
     const slug = host.slice(0, -suffix.length);
-    const bySlug = slug && !slug.includes('.') ? organizationsRepository.findPublicBySlug(slug) : undefined;
-    if (bySlug) return allowed(bySlug, 'subdomain');
+    const bySlug =
+      slug && !slug.includes('.') ? await organizationsRepository.findPublicBySlug(slug) : undefined;
+    if (bySlug) return await allowed(bySlug, 'subdomain');
   }
   return null;
 }
 
 /** Website con / tên miền riêng chỉ chạy khi gói dịch vụ còn hiệu lực */
-function allowed(site: OrgPublic, feature: 'subdomain' | 'custom_domain'): OrgPublic | null {
-  const org = organizationsRepository.findById(site.id);
+async function allowed(site: OrgPublic, feature: 'subdomain' | 'custom_domain'): Promise<OrgPublic | null> {
+  const org = await organizationsRepository.findById(site.id);
   return org && PLANS[effectivePlan(org)][feature] ? site : null;
 }

@@ -7,9 +7,9 @@ import { adsService, PLACEMENTS } from './ads.service.js';
 /** /api/ads – người chơi */
 export const adsRouter = Router();
 
-adsRouter.get('/', (req, res) => {
+adsRouter.get('/', async (req, res) => {
   // website riêng của tổ chức không hiện quảng cáo của sàn
-  if (resolveSite(req)) {
+  if (await resolveSite(req)) {
     res.json(null);
     return;
   }
@@ -17,25 +17,25 @@ adsRouter.get('/', (req, res) => {
     z.object({ placement: z.enum(PLACEMENTS), sport: z.string().max(30).optional() }),
     req.query,
   );
-  res.json(adsService.serve(placement, sport === '' ? undefined : sport));
+  res.json(await adsService.serve(placement, sport === '' ? undefined : sport));
 });
 
-adsRouter.get('/:id/go', (req, res) => {
-  res.redirect(302, adsService.click(parse(idSchema, req.params.id)));
+adsRouter.get('/:id/go', async (req, res) => {
+  res.redirect(302, await adsService.click(parse(idSchema, req.params.id)));
 });
 
 /** /api/admin/ads */
 export const adminAdsRouter = Router();
 
-adminAdsRouter.get('/ads', (_req, res) => {
-  res.json(adsRepository.list());
+adminAdsRouter.get('/ads', async (_req, res) => {
+  res.json(await adsRepository.list());
 });
 
-adminAdsRouter.post('/ads', (req, res) => {
-  res.json({ id: adsService.create(req.body) });
+adminAdsRouter.post('/ads', async (req, res) => {
+  res.json({ id: await adsService.create(req.body) });
 });
 
-adminAdsRouter.put('/ads/:id', (req, res) => {
-  adsService.update(parse(idSchema, req.params.id), req.body);
+adminAdsRouter.put('/ads/:id', async (req, res) => {
+  await adsService.update(parse(idSchema, req.params.id), req.body);
   res.json({ ok: true });
 });

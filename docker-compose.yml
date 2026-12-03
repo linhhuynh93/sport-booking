@@ -3,6 +3,8 @@
 #   Chủ sân:    http://localhost:3001
 #   Quản trị:   http://localhost:3002
 #   API:        http://localhost:4000/api   (các site tự chuyển tiếp /api về đây)
+#   PostgreSQL: chỉ trong mạng nội bộ Docker (không mở cổng ra ngoài)
+# Đổi mật khẩu CSDL khi chạy thật: POSTGRES_PASSWORD=... docker compose up -d
 # Có thể chạy/tắt từng site riêng, VD: docker compose up -d api admin
 name: sango
 
@@ -16,6 +18,21 @@ x-web: &web
   restart: unless-stopped
 
 services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: sango
+      POSTGRES_USER: sango
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sango}
+    volumes:
+      - sango-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U sango -d sango']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
   api:
     build:
       context: .
@@ -25,15 +42,16 @@ services:
       - '4000:4000'
     environment:
       NODE_ENV: production
-      DB_FILE: /data/sango.db
+      DATABASE_URL: postgres://sango:${POSTGRES_PASSWORD:-sango}@postgres:5432/sango
       # website riêng của tổ chức: <slug>.<ROOT_DOMAIN>
       ROOT_DOMAIN: ${ROOT_DOMAIN:-localhost}
       # địa chỉ công khai của 3 site (liên kết qua lại giữa các site)
       PLAYER_URL: ${PLAYER_URL:-http://localhost:3000}
       OWNER_URL: ${OWNER_URL:-http://localhost:3001}
       ADMIN_URL: ${ADMIN_URL:-http://localhost:3002}
-    volumes:
-      - sango-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
   player:
@@ -64,4 +82,4 @@ services:
       API_URL: http://api:4000
 
 volumes:
-  sango-data:
+  sango-pg:

@@ -7,76 +7,91 @@ export interface UserRow extends PublicUser {
 }
 
 export const usersRepository = {
-  findById: (id: number): UserRow | undefined => queryOne<UserRow>('SELECT * FROM users WHERE id = ?', id),
+  findById: async (id: number): Promise<UserRow | undefined> =>
+    await queryOne<UserRow>('SELECT * FROM users WHERE id = ?', id),
 
-  findByPhone: (phone: string): UserRow | undefined =>
-    queryOne<UserRow>('SELECT * FROM users WHERE phone = ?', phone),
+  findByPhone: async (phone: string): Promise<UserRow | undefined> =>
+    await queryOne<UserRow>('SELECT * FROM users WHERE phone = ?', phone),
 
-  findByToken: (token: string): UserRow | undefined =>
-    queryOne<UserRow>(
+  findByToken: async (token: string): Promise<UserRow | undefined> =>
+    await queryOne<UserRow>(
       `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token = ? AND s.created_at >= datetime('now', ?)`,
       token,
       `-${env.sessionDays} days`,
     ),
 
-  create: (data: {
+  create: async (data: {
     name: string;
     phone: string;
     email: string | null;
     passwordHash: string;
     role: Role;
-  }): number =>
-    execute(
-      'INSERT INTO users(name, phone, email, password_hash, role) VALUES (?,?,?,?,?)',
-      data.name,
-      data.phone,
-      data.email,
-      data.passwordHash,
-      data.role,
+  }): Promise<number> =>
+    (
+      await execute(
+        'INSERT INTO users(name, phone, email, password_hash, role) VALUES (?,?,?,?,?)',
+        data.name,
+        data.phone,
+        data.email,
+        data.passwordHash,
+        data.role,
+      )
     ).lastId,
 
-  updateProfile: (id: number, name: string, email: string | null): void => {
-    execute('UPDATE users SET name = ?, email = ? WHERE id = ?', name, email, id);
+  updateProfile: async (id: number, name: string, email: string | null): Promise<void> => {
+    await execute('UPDATE users SET name = ?, email = ? WHERE id = ?', name, email, id);
   },
 
-  updatePassword: (id: number, passwordHash: string): void => {
-    execute('UPDATE users SET password_hash = ? WHERE id = ?', passwordHash, id);
+  updatePassword: async (id: number, passwordHash: string): Promise<void> => {
+    await execute('UPDATE users SET password_hash = ? WHERE id = ?', passwordHash, id);
   },
 
-  setStatus: (id: number, status: UserStatus): void => {
-    execute('UPDATE users SET status = ? WHERE id = ?', status, id);
+  setStatus: async (id: number, status: UserStatus): Promise<void> => {
+    await execute('UPDATE users SET status = ? WHERE id = ?', status, id);
   },
 
-  setReputation: (id: number, reputation: number): void => {
-    execute('UPDATE users SET reputation = ? WHERE id = ?', reputation, id);
+  setReputation: async (id: number, reputation: number): Promise<void> => {
+    await execute('UPDATE users SET reputation = ? WHERE id = ?', reputation, id);
   },
 
   /** Cộng/trừ điểm uy tín, giữ trong khoảng 0..100 */
-  adjustReputation: (id: number, delta: number): void => {
-    execute('UPDATE users SET reputation = MIN(100, MAX(0, reputation + ?)) WHERE id = ?', delta, id);
+  adjustReputation: async (id: number, delta: number): Promise<void> => {
+    await execute(
+      'UPDATE users SET reputation = LEAST(100, GREATEST(0, reputation + ?)) WHERE id = ?',
+      delta,
+      id,
+    );
   },
 
-  adminIds: (): number[] =>
-    queryOne<{ ids: string | null }>(`SELECT group_concat(id) AS ids FROM users WHERE role = 'admin'`)
-      ?.ids?.split(',')
+  adminIds: async (): Promise<number[]> =>
+    (
+      await queryOne<{ ids: string | null }>(
+        `SELECT string_agg(id::text, ',') AS ids FROM users WHERE role = 'admin'`,
+      )
+    )?.ids
+      ?.split(',')
       .map(Number) ?? [],
 
-  createSession: (token: string, userId: number): void => {
-    execute('INSERT INTO sessions(token, user_id) VALUES (?,?)', token, userId);
+  createSession: async (token: string, userId: number): Promise<void> => {
+    await execute('INSERT INTO sessions(token, user_id) VALUES (?,?)', token, userId);
   },
 
-  deleteSession: (token: string): void => {
-    execute('DELETE FROM sessions WHERE token = ?', token);
+  deleteSession: async (token: string): Promise<void> => {
+    await execute('DELETE FROM sessions WHERE token = ?', token);
   },
 
   /** Xoá phiên đăng nhập đã hết hạn (quá env.sessionDays ngày) – trả về số phiên đã xoá */
-  deleteExpiredSessions: (): number =>
-    execute(`DELETE FROM sessions WHERE created_at < datetime('now', ?)`, `-${String(env.sessionDays)} days`)
-      .changes,
+  deleteExpiredSessions: async (): Promise<number> =>
+    (
+      await execute(
+        `DELETE FROM sessions WHERE created_at < datetime('now', ?)`,
+        `-${String(env.sessionDays)} days`,
+      )
+    ).changes,
 
-  deleteSessionsOf: (userId: number): void => {
-    execute('DELETE FROM sessions WHERE user_id = ?', userId);
+  deleteSessionsOf: async (userId: number): Promise<void> => {
+    await execute('DELETE FROM sessions WHERE user_id = ?', userId);
   },
 };
 

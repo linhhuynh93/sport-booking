@@ -26,39 +26,39 @@ const settingsSchema = z.object({
 
 export const adminPlatformRouter = Router();
 
-adminPlatformRouter.get('/stats', (_req, res) => {
-  res.json(adminStatsService.dashboard());
+adminPlatformRouter.get('/stats', async (_req, res) => {
+  res.json(await adminStatsService.dashboard());
 });
 
-adminPlatformRouter.get('/payouts', (req, res) => {
+adminPlatformRouter.get('/payouts', async (req, res) => {
   const month = parse(optional(monthSchema), req.query.month) ?? currentMonth();
-  res.json(adminStatsService.payouts(month));
+  res.json(await adminStatsService.payouts(month));
 });
 
 // ----- voucher toàn sàn -----
-adminPlatformRouter.get('/vouchers', (_req, res) => {
-  res.json(vouchersRepository.listAll());
+adminPlatformRouter.get('/vouchers', async (_req, res) => {
+  res.json(await vouchersRepository.listAll());
 });
 
-adminPlatformRouter.post('/vouchers', (req, res) => {
-  vouchersService.create(null, req.body);
+adminPlatformRouter.post('/vouchers', async (req, res) => {
+  await vouchersService.create(null, req.body);
   res.json({ ok: true });
 });
 
-adminPlatformRouter.put('/vouchers/:id', (req, res) => {
+adminPlatformRouter.put('/vouchers/:id', async (req, res) => {
   const { active } = parse(z.object({ active: z.boolean() }), req.body);
-  vouchersRepository.setActive(parse(idSchema, req.params.id), active);
+  await vouchersRepository.setActive(parse(idSchema, req.params.id), active);
   res.json({ ok: true });
 });
 
 // ----- đánh giá -----
-adminPlatformRouter.get('/reviews', (_req, res) => {
-  res.json(reviewsRepository.listAll());
+adminPlatformRouter.get('/reviews', async (_req, res) => {
+  res.json(await reviewsRepository.listAll());
 });
 
-adminPlatformRouter.post('/reviews/:id/hide', (req, res) => {
+adminPlatformRouter.post('/reviews/:id/hide', async (req, res) => {
   const { hidden } = parse(z.object({ hidden: z.boolean() }), req.body);
-  reviewsRepository.setHidden(parse(idSchema, req.params.id), hidden);
+  await reviewsRepository.setHidden(parse(idSchema, req.params.id), hidden);
   res.json({ ok: true });
 });
 
@@ -67,9 +67,9 @@ adminPlatformRouter.get('/settings', (_req, res) => {
   res.json(settingsRepository.get());
 });
 
-adminPlatformRouter.put('/settings', (req, res) => {
+adminPlatformRouter.put('/settings', async (req, res) => {
   const input = parse(settingsSchema, req.body);
   const values = Object.fromEntries(Object.entries(input).filter(([, v]) => (v as unknown) !== undefined));
-  settingsRepository.update(values);
+  await settingsRepository.update(values);
   res.json(settingsRepository.get());
 });

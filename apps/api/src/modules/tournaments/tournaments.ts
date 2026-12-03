@@ -28,7 +28,7 @@ import { settingsRepository } from '../settings/settings.repository.js';
 
 const LIST_SQL = `SELECT t.*, o.name AS org_name, v.name AS venue_name, v.district,
   (SELECT COUNT(*) FROM tournament_entries e WHERE e.tournament_id = t.id AND e.status = 'registered') AS team_count,
-  EXISTS (SELECT 1 FROM tournament_entries e WHERE e.tournament_id = t.id AND e.user_id = ? AND e.status = 'registered')
+  EXISTS (SELECT 1 FROM tournament_entries e WHERE e.tournament_id = t.id AND e.user_id = ? AND e.status = 'registered')::int
     AS registered
   FROM tournaments t JOIN organizations o ON o.id = t.organization_id JOIN venues v ON v.id = t.venue_id`;
 
@@ -60,26 +60,28 @@ const registerSchema = z.object({
   members: textSchema(500),
 });
 
-function find(id: number, userId = 0): Tournament {
-  const row = queryOne<Row>(`${LIST_SQL} WHERE t.id = ?`, userId, id);
+async function find(id: number, userId = 0): Promise<Tournament> {
+  const row = await queryOne<Row>(`${LIST_SQL} WHERE t.id = ?`, userId, id);
   if (!row) return notFound('Không tìm thấy giải đấu');
   return toTournament(row);
 }
 
 export const tournamentsService = {
-  register(userId: number, id: number, input: z.infer<typeof registerSchema>): void {
-    const t = find(id, userId);
+  async register(userId: number, id: number, input: z.infer<typeof registerSchema>): Promise<void> {
+    const t = await find(id, userId);
     if (t.status !== 'open' || t.date < todayVN()) badRequest('Giải đã đóng đăng ký');
     if (t.registered) badRequest('Bạn đã đăng ký đội cho giải này');
     const commission = commissionOf(t.entry_fee, settingsRepository.get().tournament_commission_rate);
-    transaction(() => {
-      const n = queryOne<{ n: number }>(
-        "SELECT COUNT(*) AS n FROM tournament_entries WHERE tournament_id = ? AND status = 'registered'",
-        id,
+    await transaction(async () => {
+      const n = (
+        await queryOne<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM tournament_entries WHERE tournament_id = ? AND status = 'registered'",
+          id,
+        )
       )?.n;
       if ((n ?? 0) >= t.max_teams) badRequest('Giải đã đủ số đội');
       // lệ phí thanh toán online (mô phỏng cổng thanh toán)
-      execute(
+      await execute(
         `INSERT INTO tournament_entries(tournament_id, user_id, team_name, phone, members, fee, commission)
          VALUES (?,?,?,?,?,?,?)`,
         id,
@@ -91,12 +93,12 @@ export const tournamentsService = {
         commission,
       );
     });
-    organizationsService.notifyVenueTeam(t.venue_id, ['owner', 'manager'], {
+    await organizationsService.notifyVenueTeam(t.venue_id, ['owner', 'manager'], {
       title: '🏆 Đội mới đăng ký giải',
       body: `${input.team_name} đăng ký ${t.name}.`,
       link: '/tournaments',
     });
-    notificationsService.notify(
+    await notificationsService.notify(
       userId,
       '🏆 Đăng ký giải thành công',
       `${input.team_name} – ${t.name} ngày ${t.date}. Lệ phí ${formatMoney(t.entry_fee)} đã thanh toán.`,
@@ -105,18 +107,18 @@ export const tournamentsService = {
   },
 
   /** Huỷ trước ngày thi đấu ít nhất 1 ngày → hoàn 100% lệ phí */
-  cancelEntry(userId: number, entryId: number): void {
-    const entry = queryOne<TournamentEntry & { date: string }>(
+  async cancelEntry(userId: number, entryId: number): Promise<void> {
+    const entry = await queryOne<TournamentEntry & { date: string }>(
       `SELECT e.*, t.date FROM tournament_entries e JOIN tournaments t ON t.id = e.tournament_id WHERE e.id = ?`,
       entryId,
     );
     if (entry?.user_id !== userId || entry.status !== 'registered') return notFound('Không tìm thấy đăng ký');
     if (entry.date < addDays(todayVN(), 1)) badRequest('Chỉ huỷ được trước ngày thi đấu ít nhất 1 ngày');
-    execute("UPDATE tournament_entries SET status = 'cancelled', commission = 0 WHERE id = ?", entryId);
+    await execute("UPDATE tournament_entries SET status = 'cancelled', commission = 0 WHERE id = ?", entryId);
   },
 
-  revenueByDay(month: string): Record<string, number> {
-    const rows = queryAll<{ d: string; amount: number }>(
+  async revenueByDay(month: string): Promise<Record<string, number>> {
+    const rows = await queryAll<{ d: string; amount: number }>(
       `SELECT date(created_at, '+7 hours') AS d, SUM(commission) AS amount FROM tournament_entries
        WHERE status = 'registered' AND substr(date(created_at, '+7 hours'), 1, 7) = ? GROUP BY d`,
       month,
@@ -132,9 +134,9 @@ tournamentsRouter.use(
   requireFeature('tournaments'),
 );
 
-tournamentsRouter.get('/tournaments', (req, res) => {
+tournamentsRouter.get('/tournaments', async (req, res) => {
   const { sport } = parse(z.object({ sport: optional(z.string().max(30)) }), req.query);
-  const site = resolveSite(req);
+  const site = await resolveSite(req);
   const params: (string | number)[] = [req.user?.id ?? 0, addDays(todayVN(), -1)];
   let where = "t.status != 'cancelled' AND t.date >= ?";
   if (sport) {
@@ -146,12 +148,14 @@ tournamentsRouter.get('/tournaments', (req, res) => {
     params.push(site.id);
   }
   res.json(
-    queryAll<Row>(`${LIST_SQL} WHERE ${where} ORDER BY t.date, t.start_hour`, ...params).map(toTournament),
+    (await queryAll<Row>(`${LIST_SQL} WHERE ${where} ORDER BY t.date, t.start_hour`, ...params)).map(
+      toTournament,
+    ),
   );
 });
 
-tournamentsRouter.post('/tournaments/:id/register', requireAuth(), (req, res) => {
-  tournamentsService.register(
+tournamentsRouter.post('/tournaments/:id/register', requireAuth(), async (req, res) => {
+  await tournamentsService.register(
     currentUser(req).id,
     parse(idSchema, req.params.id),
     parse(registerSchema, req.body),
@@ -159,14 +163,17 @@ tournamentsRouter.post('/tournaments/:id/register', requireAuth(), (req, res) =>
   res.json({ ok: true });
 });
 
-tournamentsRouter.get('/my/tournament-entries', requireAuth(), (req, res) => {
+tournamentsRouter.get('/my/tournament-entries', requireAuth(), async (req, res) => {
   res.json(
-    queryAll<TournamentEntry>(`${ENTRY_SQL} WHERE e.user_id = ? ORDER BY e.id DESC`, currentUser(req).id),
+    await queryAll<TournamentEntry>(
+      `${ENTRY_SQL} WHERE e.user_id = ? ORDER BY e.id DESC`,
+      currentUser(req).id,
+    ),
   );
 });
 
-tournamentsRouter.post('/tournament-entries/:id/cancel', requireAuth(), (req, res) => {
-  tournamentsService.cancelEntry(currentUser(req).id, parse(idSchema, req.params.id));
+tournamentsRouter.post('/tournament-entries/:id/cancel', requireAuth(), async (req, res) => {
+  await tournamentsService.cancelEntry(currentUser(req).id, parse(idSchema, req.params.id));
   res.json({ ok: true });
 });
 
@@ -174,46 +181,48 @@ tournamentsRouter.post('/tournament-entries/:id/cancel', requireAuth(), (req, re
 export const ownerTournamentsRouter = Router();
 ownerTournamentsRouter.use('/tournaments', requireFeature('tournaments'), requirePerm('tournaments'));
 
-ownerTournamentsRouter.get('/tournaments', (req, res) => {
-  const ids = orgVenueIds(currentOrg(req));
+ownerTournamentsRouter.get('/tournaments', async (req, res) => {
+  const ids = await orgVenueIds(currentOrg(req));
   res.json(
-    queryAll<Row>(`${LIST_SQL} WHERE t.venue_id IN (${sqlIdList(ids)}) ORDER BY t.date DESC`, 0).map(
+    (await queryAll<Row>(`${LIST_SQL} WHERE t.venue_id IN (${sqlIdList(ids)}) ORDER BY t.date DESC`, 0)).map(
       toTournament,
     ),
   );
 });
 
-ownerTournamentsRouter.post('/tournaments', (req, res) => {
+ownerTournamentsRouter.post('/tournaments', async (req, res) => {
   const ctx = currentOrg(req);
   const t = parse(tournamentSchema, req.body);
-  ownVenue(ctx, t.venue_id);
+  await ownVenue(ctx, t.venue_id);
   if (t.date < todayVN()) badRequest('Ngày thi đấu đã qua');
-  const id = execute(
-    `INSERT INTO tournaments(organization_id, venue_id, name, sport, date, start_hour, end_hour, description,
+  const id = (
+    await execute(
+      `INSERT INTO tournaments(organization_id, venue_id, name, sport, date, start_hour, end_hour, description,
       entry_fee, max_teams, prize, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-    ctx.org.id,
-    t.venue_id,
-    t.name,
-    t.sport,
-    t.date,
-    t.start_hour,
-    t.end_hour,
-    t.description,
-    t.entry_fee,
-    t.max_teams,
-    t.prize,
-    t.status,
+      ctx.org.id,
+      t.venue_id,
+      t.name,
+      t.sport,
+      t.date,
+      t.start_hour,
+      t.end_hour,
+      t.description,
+      t.entry_fee,
+      t.max_teams,
+      t.prize,
+      t.status,
+    )
   ).lastId;
   res.json({ id });
 });
 
-ownerTournamentsRouter.put('/tournaments/:id', (req, res) => {
+ownerTournamentsRouter.put('/tournaments/:id', async (req, res) => {
   const ctx = currentOrg(req);
-  const current = find(parse(idSchema, req.params.id));
-  ownVenue(ctx, current.venue_id);
+  const current = await find(parse(idSchema, req.params.id));
+  await ownVenue(ctx, current.venue_id);
   const t = parse(tournamentSchema, req.body);
-  ownVenue(ctx, t.venue_id);
-  execute(
+  await ownVenue(ctx, t.venue_id);
+  await execute(
     `UPDATE tournaments SET venue_id=?, name=?, sport=?, date=?, start_hour=?, end_hour=?, description=?,
       entry_fee=?, max_teams=?, prize=?, status=? WHERE id = ?`,
     t.venue_id,
@@ -231,16 +240,16 @@ ownerTournamentsRouter.put('/tournaments/:id', (req, res) => {
   );
   // huỷ giải → hoàn lệ phí cho mọi đội
   if (t.status === 'cancelled' && current.status !== 'cancelled') {
-    const entries = queryAll<{ user_id: number }>(
+    const entries = await queryAll<{ user_id: number }>(
       "SELECT user_id FROM tournament_entries WHERE tournament_id = ? AND status = 'registered'",
       current.id,
     );
-    execute(
+    await execute(
       "UPDATE tournament_entries SET status = 'cancelled', commission = 0 WHERE tournament_id = ? AND status = 'registered'",
       current.id,
     );
     for (const e of entries) {
-      notificationsService.notify(
+      await notificationsService.notify(
         e.user_id,
         '❌ Giải đấu bị huỷ',
         `${current.name} đã bị huỷ. Lệ phí sẽ được hoàn 100%.`,
@@ -251,8 +260,8 @@ ownerTournamentsRouter.put('/tournaments/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-ownerTournamentsRouter.get('/tournaments/:id/entries', (req, res) => {
-  const t = find(parse(idSchema, req.params.id));
-  ownVenue(currentOrg(req), t.venue_id);
-  res.json(queryAll<TournamentEntry>(`${ENTRY_SQL} WHERE e.tournament_id = ? ORDER BY e.id`, t.id));
+ownerTournamentsRouter.get('/tournaments/:id/entries', async (req, res) => {
+  const t = await find(parse(idSchema, req.params.id));
+  await ownVenue(currentOrg(req), t.venue_id);
+  res.json(await queryAll<TournamentEntry>(`${ENTRY_SQL} WHERE e.tournament_id = ? ORDER BY e.id`, t.id));
 });

@@ -98,11 +98,13 @@ const parsePerms = (json: string): OrgPermission[] => {
 };
 
 export const orgAccessRepository = {
-  roles: (orgId: number): OrgCustomRole[] =>
-    queryAll<RoleRow & { member_count: number }>(
-      `SELECT r.*, (SELECT COUNT(*) FROM organization_members m WHERE m.custom_role_id = r.id) AS member_count
+  roles: async (orgId: number): Promise<OrgCustomRole[]> =>
+    (
+      await queryAll<RoleRow & { member_count: number }>(
+        `SELECT r.*, (SELECT COUNT(*) FROM organization_members m WHERE m.custom_role_id = r.id) AS member_count
        FROM org_custom_roles r WHERE r.organization_id = ? ORDER BY r.name`,
-      orgId,
+        orgId,
+      )
     ).map((r) => ({
       id: r.id,
       name: r.name,
@@ -110,8 +112,8 @@ export const orgAccessRepository = {
       member_count: r.member_count,
     })),
 
-  findRole(orgId: number, id: number): (RoleRow & { list: OrgPermission[] }) | undefined {
-    const row = queryOne<RoleRow>(
+  async findRole(orgId: number, id: number): Promise<(RoleRow & { list: OrgPermission[] }) | undefined> {
+    const row = await queryOne<RoleRow>(
       'SELECT * FROM org_custom_roles WHERE id = ? AND organization_id = ?',
       id,
       orgId,
@@ -119,17 +121,19 @@ export const orgAccessRepository = {
     return row && { ...row, list: parsePerms(row.permissions) };
   },
 
-  createRole: (orgId: number, input: z.infer<typeof orgRoleSchema>): number =>
-    execute(
-      'INSERT INTO org_custom_roles(organization_id, name, permissions) VALUES (?,?,?)',
-      orgId,
-      input.name,
-      JSON.stringify(input.permissions),
+  createRole: async (orgId: number, input: z.infer<typeof orgRoleSchema>): Promise<number> =>
+    (
+      await execute(
+        'INSERT INTO org_custom_roles(organization_id, name, permissions) VALUES (?,?,?)',
+        orgId,
+        input.name,
+        JSON.stringify(input.permissions),
+      )
     ).lastId,
 
-  updateRole(orgId: number, id: number, input: z.infer<typeof orgRoleSchema>): void {
-    if (!this.findRole(orgId, id)) notFound('Không tìm thấy vai trò');
-    execute(
+  async updateRole(orgId: number, id: number, input: z.infer<typeof orgRoleSchema>): Promise<void> {
+    if (!(await this.findRole(orgId, id))) notFound('Không tìm thấy vai trò');
+    await execute(
       'UPDATE org_custom_roles SET name = ?, permissions = ? WHERE id = ?',
       input.name,
       JSON.stringify(input.permissions),
@@ -137,49 +141,53 @@ export const orgAccessRepository = {
     );
   },
 
-  deleteRole(orgId: number, id: number): void {
-    if (!this.findRole(orgId, id)) notFound('Không tìm thấy vai trò');
-    transaction(() => {
-      execute('UPDATE organization_members SET custom_role_id = NULL WHERE custom_role_id = ?', id);
-      execute('DELETE FROM org_custom_roles WHERE id = ?', id);
+  async deleteRole(orgId: number, id: number): Promise<void> {
+    if (!(await this.findRole(orgId, id))) notFound('Không tìm thấy vai trò');
+    await transaction(async () => {
+      await execute('UPDATE organization_members SET custom_role_id = NULL WHERE custom_role_id = ?', id);
+      await execute('DELETE FROM org_custom_roles WHERE id = ?', id);
     });
   },
 
-  venueIds: (orgId: number, userId: number): number[] =>
-    queryAll<{ venue_id: number }>(
-      'SELECT venue_id FROM member_venues WHERE organization_id = ? AND user_id = ?',
-      orgId,
-      userId,
+  venueIds: async (orgId: number, userId: number): Promise<number[]> =>
+    (
+      await queryAll<{ venue_id: number }>(
+        'SELECT venue_id FROM member_venues WHERE organization_id = ? AND user_id = ?',
+        orgId,
+        userId,
+      )
     ).map((r) => r.venue_id),
 
-  customRoleId: (orgId: number, userId: number): number | null =>
-    queryOne<{ id: number | null }>(
-      'SELECT custom_role_id AS id FROM organization_members WHERE organization_id = ? AND user_id = ?',
-      orgId,
-      userId,
+  customRoleId: async (orgId: number, userId: number): Promise<number | null> =>
+    (
+      await queryOne<{ id: number | null }>(
+        'SELECT custom_role_id AS id FROM organization_members WHERE organization_id = ? AND user_id = ?',
+        orgId,
+        userId,
+      )
     )?.id ?? null,
 
   /** Gán vai trò tuỳ chỉnh + cụm sân cho 1 thành viên */
-  setAccess(
+  async setAccess(
     orgId: number,
     userId: number,
     input: z.infer<typeof memberAccessSchema>,
     orgVenueIds: number[],
-  ): void {
-    if (input.custom_role_id !== null && !this.findRole(orgId, input.custom_role_id)) {
+  ): Promise<void> {
+    if (input.custom_role_id !== null && !(await this.findRole(orgId, input.custom_role_id))) {
       badRequest('Vai trò không tồn tại');
     }
     const venues = input.venue_ids.filter((id) => orgVenueIds.includes(id));
-    transaction(() => {
-      execute(
+    await transaction(async () => {
+      await execute(
         'UPDATE organization_members SET custom_role_id = ? WHERE organization_id = ? AND user_id = ?',
         input.custom_role_id,
         orgId,
         userId,
       );
-      execute('DELETE FROM member_venues WHERE organization_id = ? AND user_id = ?', orgId, userId);
+      await execute('DELETE FROM member_venues WHERE organization_id = ? AND user_id = ?', orgId, userId);
       for (const venueId of venues) {
-        execute(
+        await execute(
           'INSERT INTO member_venues(organization_id, user_id, venue_id) VALUES (?,?,?)',
           orgId,
           userId,
@@ -191,17 +199,17 @@ export const orgAccessRepository = {
 };
 
 /** Quyền thực tế + phạm vi cụm sân của 1 thành viên */
-export function resolveAccess(
+export async function resolveAccess(
   orgId: number,
   userId: number,
   role: OrgRole,
-): { permissions: OrgPermission[]; roleName: string; venueScope: number[] | null } {
+): Promise<{ permissions: OrgPermission[]; roleName: string; venueScope: number[] | null }> {
   const baseName = { owner: 'Chủ', manager: 'Quản lý', staff: 'Nhân viên' }[role];
   // chủ luôn toàn quyền trên mọi cụm sân
   if (role === 'owner') return { permissions: ALL, roleName: baseName, venueScope: null };
-  const customId = orgAccessRepository.customRoleId(orgId, userId);
-  const custom = customId === null ? undefined : orgAccessRepository.findRole(orgId, customId);
-  const venues = orgAccessRepository.venueIds(orgId, userId);
+  const customId = await orgAccessRepository.customRoleId(orgId, userId);
+  const custom = customId === null ? undefined : await orgAccessRepository.findRole(orgId, customId);
+  const venues = await orgAccessRepository.venueIds(orgId, userId);
   return {
     // vai trò tuỳ chỉnh không bao giờ có quyền quản lý thành viên / gói dịch vụ của chủ
     permissions: custom ? custom.list.filter((p) => p !== 'members' && p !== 'billing') : ROLE_PRESETS[role],
