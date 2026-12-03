@@ -25,20 +25,22 @@ import { OrgProvider, useOrg } from './org/OrgProvider';
 import { OrgSwitcher } from './org/OrgSwitcher';
 import type { Permission } from './org/permissions';
 import { RequirePermission } from './org/RequirePermission';
-import { BillingPage } from './pages/BillingPage';
-import { BookingsPage } from './pages/BookingsPage';
-import { CustomersPage } from './pages/CustomersPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { MembersPage } from './pages/MembersPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { OrgSettingsPage } from './pages/OrgSettingsPage';
-import { PayoutsPage } from './pages/PayoutsPage';
-import { ReviewsPage } from './pages/ReviewsPage';
 import { SchedulePage } from './pages/SchedulePage';
-import { VenuesPage } from './pages/VenuesPage';
-import { VouchersPage } from './pages/VouchersPage';
-import { TournamentsPage } from './pages/TournamentsPage';
 import { useFeature } from '@/shared/hooks/useMeta';
+import { lazyPage } from '@/shared/lib/lazy-page';
+
+const BillingPage = lazyPage(() => import('./pages/BillingPage'), 'BillingPage');
+const BookingsPage = lazyPage(() => import('./pages/BookingsPage'), 'BookingsPage');
+const CustomersPage = lazyPage(() => import('./pages/CustomersPage'), 'CustomersPage');
+const MembersPage = lazyPage(() => import('./pages/MembersPage'), 'MembersPage');
+const NotificationsPage = lazyPage(() => import('./pages/NotificationsPage'), 'NotificationsPage');
+const OrgSettingsPage = lazyPage(() => import('./pages/OrgSettingsPage'), 'OrgSettingsPage');
+const PayoutsPage = lazyPage(() => import('./pages/PayoutsPage'), 'PayoutsPage');
+const ReviewsPage = lazyPage(() => import('./pages/ReviewsPage'), 'ReviewsPage');
+const TournamentsPage = lazyPage(() => import('./pages/TournamentsPage'), 'TournamentsPage');
+const VenuesPage = lazyPage(() => import('./pages/VenuesPage'), 'VenuesPage');
+const VouchersPage = lazyPage(() => import('./pages/VouchersPage'), 'VouchersPage');
 
 const DEMO_ACCOUNTS = [
   { label: 'Chủ', phone: '0911111111', password: 'owner123' },

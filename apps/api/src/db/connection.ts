@@ -6,7 +6,15 @@ import { env } from '../config/env.js';
 fs.mkdirSync(path.dirname(env.dbFile), { recursive: true });
 
 export const db = new DatabaseSync(env.dbFile);
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+// WAL: đọc không chặn ghi · busy_timeout: chờ tối đa 5s thay vì báo "database is locked"
+// synchronous=NORMAL: an toàn với WAL, ghi nhanh hơn nhiều so với FULL
+db.exec(`
+PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
+PRAGMA synchronous = NORMAL;
+PRAGMA foreign_keys = ON;
+PRAGMA temp_store = MEMORY;
+`);
 
 export type SqlParam = null | number | bigint | string;
 

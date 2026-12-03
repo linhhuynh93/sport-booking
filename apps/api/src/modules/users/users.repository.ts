@@ -70,6 +70,11 @@ export const usersRepository = {
     execute('DELETE FROM sessions WHERE token = ?', token);
   },
 
+  /** Xoá phiên đăng nhập đã hết hạn (quá env.sessionDays ngày) – trả về số phiên đã xoá */
+  deleteExpiredSessions: (): number =>
+    execute(`DELETE FROM sessions WHERE created_at < datetime('now', ?)`, `-${String(env.sessionDays)} days`)
+      .changes,
+
   deleteSessionsOf: (userId: number): void => {
     execute('DELETE FROM sessions WHERE user_id = ?', userId);
   },

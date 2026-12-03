@@ -1,8 +1,9 @@
 import { LogOut, Menu, type LucideIcon } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Suspense, useState, type ReactNode } from 'react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { Wordmark } from '../ui/Logo';
+import { Loading } from '../ui/Spinner';
 
 export interface NavItem {
   to: string;
@@ -92,7 +93,9 @@ export function DashboardLayout({ badge, nav, footer, top }: DashboardLayoutProp
           </button>
           <Wordmark size={22} />
         </div>
-        <Outlet />
+        <Suspense fallback={<Loading />}>
+          <Outlet />
+        </Suspense>
       </main>
     </div>
   );

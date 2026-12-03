@@ -4,18 +4,20 @@ import { EmptyState } from '@/shared/ui/EmptyState';
 import { PlayerLayout } from './components/PlayerLayout';
 import { RequireLogin } from './components/RequireLogin';
 import { useSiteOrg } from './components/SiteBrand';
-import { AccountPage } from './pages/AccountPage';
-import { FavoritesPage } from './pages/FavoritesPage';
 import { HomePage } from './pages/HomePage';
-import { MatchesPage } from './pages/MatchesPage';
-import { MyBookingsPage } from './pages/MyBookingsPage';
-import { NotificationsPage } from './pages/NotificationsPage';
 import { OrgPage } from './pages/OrgPage';
 import { VenuePage } from './pages/VenuePage';
-import { CoachesPage } from './pages/CoachesPage';
-import { PlusPage } from './pages/PlusPage';
-import { TournamentsPage } from './pages/TournamentsPage';
 import { useMeta } from '@/shared/hooks/useMeta';
+import { lazyPage } from '@/shared/lib/lazy-page';
+
+const AccountPage = lazyPage(() => import('./pages/AccountPage'), 'AccountPage');
+const CoachesPage = lazyPage(() => import('./pages/CoachesPage'), 'CoachesPage');
+const FavoritesPage = lazyPage(() => import('./pages/FavoritesPage'), 'FavoritesPage');
+const MatchesPage = lazyPage(() => import('./pages/MatchesPage'), 'MatchesPage');
+const MyBookingsPage = lazyPage(() => import('./pages/MyBookingsPage'), 'MyBookingsPage');
+const NotificationsPage = lazyPage(() => import('./pages/NotificationsPage'), 'NotificationsPage');
+const PlusPage = lazyPage(() => import('./pages/PlusPage'), 'PlusPage');
+const TournamentsPage = lazyPage(() => import('./pages/TournamentsPage'), 'TournamentsPage');
 
 export function App() {
   // website riêng của tổ chức: trang chủ là trang tổ chức

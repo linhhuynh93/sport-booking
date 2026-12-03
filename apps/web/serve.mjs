@@ -1,6 +1,7 @@
 /**
  * Máy chủ cho 1 site đã build (production): phục vụ file tĩnh + SPA fallback,
  * chuyển tiếp /api/* sang máy chủ API. Không phụ thuộc thư viện ngoài.
+ * Nén brotli/gzip: file tĩnh nén sẵn 1 lần rồi giữ trong bộ nhớ, JSON từ API nén khi truyền.
  *
  *   node serve.mjs <player|owner|admin> [cổng]      (hoặc biến môi trường SITE, PORT)
  *   API_URL mặc định http://localhost:4000
@@ -8,6 +9,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 const site = process.argv[2] ?? process.env.SITE ?? 'player';
 const port = Number(process.argv[3] ?? process.env.PORT ?? 3000);
@@ -34,6 +36,39 @@ const TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+/** Loại nội dung đáng nén (ảnh png/woff2 đã nén sẵn) */
+const COMPRESSIBLE = /^(text\/|application\/(json|javascript|manifest\+json)|image\/svg)/;
+const MIN_COMPRESS = 1024;
+
+/** Chọn kiểu nén theo Accept-Encoding của trình duyệt */
+function pickEncoding(req) {
+  const accept = String(req.headers['accept-encoding'] ?? '');
+  if (/\bbr\b/.test(accept)) return 'br';
+  if (/\bgzip\b/.test(accept)) return 'gzip';
+  return null;
+}
+
+/** Bộ nhớ đệm file tĩnh: nội dung gốc + bản nén (dist không đổi khi đang chạy) */
+const fileCache = new Map();
+function loadFile(file) {
+  let entry = fileCache.get(file);
+  if (entry) return entry;
+  const raw = fs.readFileSync(file);
+  const type = TYPES[path.extname(file)] ?? 'application/octet-stream';
+  entry = { raw, type };
+  if (COMPRESSIBLE.test(type) && raw.length >= MIN_COMPRESS) {
+    entry.br = zlib.brotliCompressSync(raw, {
+      params: {
+        [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
+        [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length,
+      },
+    });
+    entry.gzip = zlib.gzipSync(raw, { level: 9 });
+  }
+  fileCache.set(file, entry);
+  return entry;
+}
+
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
@@ -56,8 +91,29 @@ function proxy(req, res) {
       },
     },
     (upstreamRes) => {
-      res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
-      upstreamRes.pipe(res);
+      const headers = { ...upstreamRes.headers };
+      const encoding = pickEncoding(req);
+      const length = Number(headers['content-length'] ?? Infinity);
+      const compress =
+        encoding &&
+        !headers['content-encoding'] &&
+        COMPRESSIBLE.test(String(headers['content-type'] ?? '')) &&
+        length >= MIN_COMPRESS;
+      if (!compress) {
+        res.writeHead(upstreamRes.statusCode ?? 502, headers);
+        upstreamRes.pipe(res);
+        return;
+      }
+      delete headers['content-length'];
+      headers['content-encoding'] = encoding;
+      headers.vary = headers.vary ? `${headers.vary}, Accept-Encoding` : 'Accept-Encoding';
+      res.writeHead(upstreamRes.statusCode ?? 502, headers);
+      // nén nhanh (mức thấp) vì dữ liệu API thay đổi theo từng yêu cầu
+      const stream =
+        encoding === 'br'
+          ? zlib.createBrotliCompress({ params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })
+          : zlib.createGzip({ level: 6 });
+      upstreamRes.pipe(stream).pipe(res);
     },
   );
   upstream.on('error', () => {
@@ -67,10 +123,20 @@ function proxy(req, res) {
   req.pipe(upstream);
 }
 
-function serveFile(res, file, cache) {
-  const type = TYPES[path.extname(file)] ?? 'application/octet-stream';
-  res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': type, 'Cache-Control': cache });
-  fs.createReadStream(file).pipe(res);
+function serveFile(req, res, file, cache) {
+  const { raw, type, ...compressed } = loadFile(file);
+  const encoding = pickEncoding(req);
+  const body = (encoding && compressed[encoding]) || raw;
+  const headers = {
+    ...SECURITY_HEADERS,
+    'Content-Type': type,
+    'Cache-Control': cache,
+    'Content-Length': body.length,
+  };
+  if (compressed.br) headers.Vary = 'Accept-Encoding';
+  if (body !== raw) headers['Content-Encoding'] = encoding;
+  res.writeHead(200, headers);
+  res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 http
@@ -85,10 +151,15 @@ http
     const file = path.normalize(path.join(dist, decodeURIComponent(url.pathname)));
     if (file.startsWith(dist) && fs.existsSync(file) && fs.statSync(file).isFile()) {
       const hashed = url.pathname.startsWith('/assets/');
-      return serveFile(res, file, hashed ? 'public, max-age=31536000, immutable' : 'no-cache');
+      return serveFile(req, res, file, hashed ? 'public, max-age=31536000, immutable' : 'no-cache');
+    }
+    // file build cũ không còn (sau khi triển khai bản mới): trả 404 để trình duyệt tự tải lại trang
+    if (url.pathname.startsWith('/assets/')) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end('Not found');
     }
     // SPA: mọi đường dẫn khác trả về index.html
-    return serveFile(res, indexHtml, 'no-cache');
+    return serveFile(req, res, indexHtml, 'no-cache');
   })
   .listen(port, () => {
     console.info(`SanGo [${site}] chạy tại http://localhost:${port} → API ${api.origin}`);

@@ -1,11 +1,13 @@
 import { Bell, CalendarDays, Heart, Search, Users, Warehouse, type LucideIcon } from 'lucide-react';
 import { useMeta } from '@/shared/hooks/useMeta';
 import { InstallAppButton, PwaSupport } from './PwaSupport';
+import { Suspense } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '@/shared/auth/AuthProvider';
 import { Button } from '@/shared/ui/Button';
 import { LogoMark, Wordmark } from '@/shared/ui/Logo';
 import { OrgMark } from '@/shared/ui/OrgMark';
+import { Loading } from '@/shared/ui/Spinner';
 import { useLoginPrompt } from './LoginPrompt';
 import { SiteBrand, useSiteOrg } from './SiteBrand';
 
@@ -94,7 +96,9 @@ export function PlayerLayout() {
         </div>
       </header>
 
-      <Outlet />
+      <Suspense fallback={<Loading />}>
+        <Outlet />
+      </Suspense>
 
       <footer className="site-footer theme-dark">
         <div className="container">

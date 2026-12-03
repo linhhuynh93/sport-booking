@@ -27,23 +27,25 @@ import { StaffGate } from '@/shared/layouts/StaffGate';
 import { useMeta } from '@/shared/hooks/useMeta';
 import { EmptyState } from '@/shared/ui/EmptyState';
 import { adminApi, adminKeys } from './api';
-import { AccessPage } from './pages/AccessPage';
-import { AdsPage } from './pages/AdsPage';
-import { AffiliatePage } from './pages/AffiliatePage';
-import { CoachesPage } from './pages/CoachesPage';
-import { CorporatePage } from './pages/CorporatePage';
-import { FeaturesPage } from './pages/FeaturesPage';
-import { BookingsPage } from './pages/BookingsPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { OrgsPage } from './pages/OrgsPage';
-import { PayoutsPage } from './pages/PayoutsPage';
-import { RevenuePage } from './pages/RevenuePage';
-import { ReviewsPage } from './pages/ReviewsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { UsersPage } from './pages/UsersPage';
-import { VenuesPage } from './pages/VenuesPage';
-import { VouchersPage } from './pages/VouchersPage';
+import { lazyPage } from '@/shared/lib/lazy-page';
+
+const AccessPage = lazyPage(() => import('./pages/AccessPage'), 'AccessPage');
+const AdsPage = lazyPage(() => import('./pages/AdsPage'), 'AdsPage');
+const AffiliatePage = lazyPage(() => import('./pages/AffiliatePage'), 'AffiliatePage');
+const BookingsPage = lazyPage(() => import('./pages/BookingsPage'), 'BookingsPage');
+const CoachesPage = lazyPage(() => import('./pages/CoachesPage'), 'CoachesPage');
+const CorporatePage = lazyPage(() => import('./pages/CorporatePage'), 'CorporatePage');
+const FeaturesPage = lazyPage(() => import('./pages/FeaturesPage'), 'FeaturesPage');
+const NotificationsPage = lazyPage(() => import('./pages/NotificationsPage'), 'NotificationsPage');
+const OrgsPage = lazyPage(() => import('./pages/OrgsPage'), 'OrgsPage');
+const PayoutsPage = lazyPage(() => import('./pages/PayoutsPage'), 'PayoutsPage');
+const RevenuePage = lazyPage(() => import('./pages/RevenuePage'), 'RevenuePage');
+const ReviewsPage = lazyPage(() => import('./pages/ReviewsPage'), 'ReviewsPage');
+const SettingsPage = lazyPage(() => import('./pages/SettingsPage'), 'SettingsPage');
+const UsersPage = lazyPage(() => import('./pages/UsersPage'), 'UsersPage');
+const VenuesPage = lazyPage(() => import('./pages/VenuesPage'), 'VenuesPage');
+const VouchersPage = lazyPage(() => import('./pages/VouchersPage'), 'VouchersPage');
 
 const DEMO_ADMIN = [
   { label: 'Quản trị viên chính', phone: '0900000000', password: 'admin123' },

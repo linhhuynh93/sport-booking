@@ -2,6 +2,7 @@ import { db } from './connection.js';
 import { migrateAds } from './migrations/ads.js';
 import { migrateBilling } from './migrations/billing.js';
 import { migrateGrowth } from './migrations/growth.js';
+import { migratePerformance } from './migrations/performance.js';
 import { migrateToOrganizations } from './migrations/organizations.js';
 
 /** Tạo bảng nếu chưa có (idempotent) */
@@ -177,4 +178,5 @@ CREATE TABLE IF NOT EXISTS settings (
   migrateBilling();
   migrateAds();
   migrateGrowth();
+  migratePerformance();
 }
