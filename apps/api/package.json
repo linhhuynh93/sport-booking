@@ -1,0 +1,24 @@
+{
+  "name": "@sango/api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SanGo REST API – Node.js + Express + SQLite",
+  "type": "commonjs",
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false --include \"../../packages/shared/src/**\" src/server.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit",
+    "db:reset": "node -e \"require('fs').rmSync('data',{recursive:true,force:true})\""
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.7",
+    "tsx": "^4.23.15"
+  }
+}

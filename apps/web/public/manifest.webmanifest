@@ -1,0 +1,16 @@
+{
+  "name": "SanGo – Đặt sân thể thao",
+  "short_name": "SanGo",
+  "description": "Tìm sân trống và đặt ngay: bóng đá, cầu lông, tennis, pickleball.",
+  "lang": "vi",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8f7f3",
+  "theme_color": "#1c4040",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

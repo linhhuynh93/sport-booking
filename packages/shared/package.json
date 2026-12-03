@@ -1,0 +1,16 @@
+{
+  "name": "@sango/shared",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kiểu dữ liệu dùng chung giữa API và Web (chỉ chứa type)",
+  "type": "module",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

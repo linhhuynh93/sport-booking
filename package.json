@@ -1,0 +1,38 @@
+{
+  "name": "sango",
+  "version": "1.0.0",
+  "description": "SanGo – nền tảng đặt sân thể thao: site người chơi, site chủ sân, site quản trị",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,player,owner,admin -c blue,green,yellow,magenta \"npm:dev -w @sango/api\" \"npm:dev:player -w @sango/web\" \"npm:dev:owner -w @sango/web\" \"npm:dev:admin -w @sango/web\"",
+    "build": "npm run build -w @sango/web && npm run build -w @sango/api",
+    "start": "concurrently -k -n api,player,owner,admin -c blue,green,yellow,magenta \"npm:start -w @sango/api\" \"node apps/web/serve.mjs player 3000\" \"node apps/web/serve.mjs owner 3001\" \"node apps/web/serve.mjs admin 3002\"",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run typecheck && npm run lint && npm run format:check",
+    "db:reset": "npm run db:reset -w @sango/api"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.7",
+    "concurrently": "^10.1.0",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.8",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0"
+  }
+}

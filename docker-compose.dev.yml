@@ -1,0 +1,36 @@
+# Môi trường phát triển (hot reload):  docker compose -f docker-compose.dev.yml up
+#   Người chơi:  http://localhost:5173
+#   Chủ sân:     http://localhost:5174
+#   Quản trị:    http://localhost:5175
+#   API:         http://localhost:4000/api
+name: sango-dev
+
+services:
+  dev:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm ci && npm run dev"
+    ports:
+      - '4000:4000'
+      - '5173:5173'
+      - '5174:5174'
+      - '5175:5175'
+    environment:
+      NODE_ENV: development
+      DB_FILE: /data/sango.db
+      # mã nguồn mount từ Windows → cần polling để nhận thay đổi file
+      CHOKIDAR_USEPOLLING: 'true'
+      VITE_USE_POLLING: 'true'
+    volumes:
+      - .:/app
+      # node_modules riêng cho Linux, không dùng chung với Windows
+      - node-modules:/app/node_modules
+      - api-node-modules:/app/apps/api/node_modules
+      - web-node-modules:/app/apps/web/node_modules
+      - dev-data:/data
+
+volumes:
+  node-modules:
+  api-node-modules:
+  web-node-modules:
+  dev-data:
